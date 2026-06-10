@@ -11,6 +11,7 @@ final class StatusItemController: NSObject {
 
     var onShowPermissions: (() -> Void)?
     var onShowSettings: (() -> Void)?
+    var onSelectMode: ((FormattingMode) -> Void)?
 
     private(set) var state: RecordingState = .idle {
         didSet { applyState() }
@@ -54,6 +55,15 @@ final class StatusItemController: NSObject {
 
         menu.addItem(.separator())
 
+        let modeItem = NSMenuItem(title: "Mode", action: nil, keyEquivalent: "")
+        let modeMenu = NSMenu(title: "Mode")
+        modeMenu.delegate = self
+        modeMenu.identifier = NSUserInterfaceItemIdentifier("modeMenu")
+        modeItem.submenu = modeMenu
+        menu.addItem(modeItem)
+
+        menu.addItem(.separator())
+
         let settings = NSMenuItem(
             title: "Settings…", action: #selector(showSettings), keyEquivalent: ","
         )
@@ -82,5 +92,41 @@ final class StatusItemController: NSObject {
 
     @objc private func showPermissions() {
         onShowPermissions?()
+    }
+
+    @objc private func selectMode(_ sender: NSMenuItem) {
+        guard let mode = sender.representedObject as? FormattingMode else { return }
+        onSelectMode?(mode)
+    }
+}
+
+extension StatusItemController: NSMenuDelegate {
+    /// Rebuilds the Mode submenu on open so the checkmark reflects the
+    /// frontmost app's remembered mode (per-app defaults, PRD M7).
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu.identifier?.rawValue == "modeMenu" else { return }
+        menu.removeAllItems()
+
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        let bundleID = frontmost?.bundleIdentifier
+        let policy = SettingsStore.shared.get(.modePolicy)
+        let current = policy.mode(for: bundleID)
+
+        let target = NSMenuItem(
+            title: "For \(frontmost?.localizedName ?? "all apps")",
+            action: nil, keyEquivalent: ""
+        )
+        target.isEnabled = false
+        menu.addItem(target)
+
+        for mode in FormattingMode.allCases {
+            let item = NSMenuItem(
+                title: mode.displayName, action: #selector(selectMode(_:)), keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = mode
+            item.state = mode == current ? .on : .off
+            menu.addItem(item)
+        }
     }
 }

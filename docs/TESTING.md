@@ -94,3 +94,13 @@ llama-smoke` — prints a cleaned version of a rambling test sentence.
       built with Command Line Tools).
 - [ ] Qwen download: progress to 100%, flips to Ready; Delete removes it
       and the row offers Download again.
+
+## M7 — formatting modes + per-app defaults
+
+- [ ] With Slack frontmost, open menu bar → Mode: header reads "For Slack",
+      current mode checkmarked. Pick Bullets.
+- [ ] With TextEdit frontmost, Mode shows "For TextEdit" still at the
+      default — Slack's choice didn't leak.
+- [ ] Reopen Mode with Slack frontmost: Bullets still checked (remembered
+      per bundle ID, survives relaunch).
+- [ ] Settings… → Default mode changes what unconfigured apps use.

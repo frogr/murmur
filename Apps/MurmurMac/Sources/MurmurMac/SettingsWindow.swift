@@ -59,9 +59,25 @@ struct GeneralSettingsView: View {
     @ObservedObject var llm: LLMModel
     @State private var devices: [AudioInputDevice] = []
     @State private var selectedUID: String = SettingsStore.shared.get(.preferredInputDeviceUID)
+    @State private var defaultMode: FormattingMode = SettingsStore.shared.get(.modePolicy).defaultMode
 
     var body: some View {
         Form {
+            Section {
+                Picker("Default mode:", selection: $defaultMode) {
+                    ForEach(FormattingMode.allCases, id: \.self) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .onChange(of: defaultMode) { _, newValue in
+                    var policy = SettingsStore.shared.get(.modePolicy)
+                    policy.set(newValue, for: nil)
+                    SettingsStore.shared.set(.modePolicy, to: policy)
+                }
+                Text("Raw inserts the rule-cleaned transcript as-is. Other modes also run on-device AI cleanup. Per-app overrides: menu bar → Mode while that app is active.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section {
                 LabeledContent("Hold-to-talk") {
                     Text("Right ⌘ (built-in)")

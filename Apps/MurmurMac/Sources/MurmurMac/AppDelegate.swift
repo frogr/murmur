@@ -12,6 +12,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController = StatusItemController()
         statusItemController.onShowPermissions = { [weak self] in self?.permissions.show() }
         statusItemController.onShowSettings = { [weak self] in self?.settings.show() }
+        statusItemController.onSelectMode = { mode in
+            // Remember per frontmost bundle ID (status-item clicks don't
+            // steal frontmost from the user's app).
+            let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            var policy = SettingsStore.shared.get(.modePolicy)
+            policy.set(mode, for: bundleID)
+            SettingsStore.shared.set(.modePolicy, to: policy)
+        }
 
         dictation = DictationController()
         settings.transcriber = dictation.transcriber
