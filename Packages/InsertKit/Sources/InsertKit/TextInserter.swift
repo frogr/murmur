@@ -25,6 +25,34 @@ public final class TextInserter: @unchecked Sendable {
 
     @discardableResult
     public func insert(_ text: String) async throws -> Bool {
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        try await paste([item])
+        log.info("inserted \(text.count, privacy: .public) chars")
+        return true
+    }
+
+    /// Pastes a PNG image at the cursor.
+    public func insertImage(png: Data) async throws {
+        let item = NSPasteboardItem()
+        item.setData(png, forType: .png)
+        try await paste([item])
+    }
+
+    /// Pastes file references (e.g. into Finder or an attachment field).
+    public func insertFileReferences(paths: [String]) async throws {
+        let items = paths.map { path -> NSPasteboardItem in
+            let item = NSPasteboardItem()
+            item.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
+            return item
+        }
+        guard !items.isEmpty else { return }
+        try await paste(items)
+    }
+
+    /// Core flow: snapshot clipboard → write items (transient-marked) →
+    /// synthetic ⌘V → restore previous clipboard.
+    private func paste(_ items: [NSPasteboardItem]) async throws {
         guard AccessibilityPermission.isTrusted else {
             throw InsertError.notTrusted
         }
@@ -33,10 +61,8 @@ public final class TextInserter: @unchecked Sendable {
         let snapshot = PasteboardSnapshot(of: pasteboard)
 
         pasteboard.clearContents()
-        let item = NSPasteboardItem()
-        item.setString(text, forType: .string)
-        item.setData(Data(), forType: Self.transientType)
-        pasteboard.writeObjects([item])
+        items.first?.setData(Data(), forType: Self.transientType)
+        pasteboard.writeObjects(items)
 
         do {
             try postCommandV()
@@ -47,8 +73,6 @@ public final class TextInserter: @unchecked Sendable {
 
         try? await Task.sleep(for: restoreDelay)
         snapshot.restore(to: pasteboard)
-        log.info("inserted \(text.count, privacy: .public) chars")
-        return true
     }
 
     /// Replaces the just-inserted text with an upgraded version: ⌘Z undoes

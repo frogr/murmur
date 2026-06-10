@@ -1,5 +1,6 @@
 import AppKit
 import CaptureKit
+import ClipKit
 import KeyboardShortcuts
 import MurmurCore
 import SwiftUI
@@ -13,6 +14,7 @@ final class SettingsWindowController {
     /// Injected by the app delegate so model downloads share the dictation
     /// pipeline's transcriber.
     var transcriber: WhisperKitTranscriber?
+    var clipStore: ClipStore?
 
     func show() {
         if window == nil {
@@ -27,7 +29,9 @@ final class SettingsWindowController {
             let models = ModelsModel(transcriber: transcriber ?? WhisperKitTranscriber())
             modelsModel = models
             window.contentView = NSHostingView(
-                rootView: SettingsRootView(models: models, dictionary: DictionaryModel())
+                rootView: SettingsRootView(
+                    models: models, dictionary: DictionaryModel(), clipStore: clipStore
+                )
             )
             self.window = window
         }
@@ -41,6 +45,7 @@ final class SettingsWindowController {
 struct SettingsRootView: View {
     @ObservedObject var models: ModelsModel
     @ObservedObject var dictionary: DictionaryModel
+    let clipStore: ClipStore?
     @StateObject private var llm = LLMModel()
 
     var body: some View {
@@ -49,6 +54,8 @@ struct SettingsRootView: View {
                 .tabItem { Label("General", systemImage: "gearshape") }
             DictionaryEditorView(model: dictionary)
                 .tabItem { Label("Dictionary", systemImage: "character.book.closed") }
+            ClipboardSettingsView(store: clipStore)
+                .tabItem { Label("Clipboard", systemImage: "doc.on.clipboard") }
         }
         .frame(width: 560, height: 600)
     }

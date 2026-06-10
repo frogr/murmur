@@ -128,3 +128,27 @@ Intelligence build; a non-raw mode set for the target app.
 
 **GATE 2 (PRD):** rambling speech becomes clean text; raw mode still
 available.
+
+## M10 — clipboard panel (and M9 capture)
+
+- [ ] Copy text in Safari, an image in Preview, a file in Finder, and a
+      URL — each appears in the panel (⌘⇧V) with the right icon: source
+      app icon, link glyph, doc glyph, image thumbnail preview.
+- [ ] Copy a password from a password manager (1Password/Keychain) —
+      it must NOT appear in history (concealed-type exclusion).
+- [ ] Copy the same text twice with other copies in between — it appears
+      once, bumped to the top.
+- [ ] ⌘⇧V opens the panel without stealing focus from the current app
+      (its window stays key-looking); ⎋ closes it.
+- [ ] Type to search; list filters live; ↑↓ moves the highlight, wraps
+      around; ⏎ pastes the highlighted item into the previous app at the
+      cursor and the previous clipboard is restored afterwards.
+- [ ] ⌘P pins the highlighted item (pin badge, floats to top); ⌘⌫
+      deletes it. Buttons on the selected row do the same by mouse.
+- [ ] Pasting an image item into TextEdit inserts the image; pasting a
+      file item into Finder copies the file.
+- [ ] Settings → Clipboard: capture toggle stops new captures; Clear
+      history removes everything except pinned; retention pickers persist.
+
+**GATE 3 (PRD):** copy 5 things, then paste the 3rd from the panel
+without touching the mouse (⌘⇧V → ↓↓ → ⏎).

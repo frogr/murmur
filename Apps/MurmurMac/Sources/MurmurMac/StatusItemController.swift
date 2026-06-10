@@ -11,6 +11,7 @@ final class StatusItemController: NSObject {
 
     var onShowPermissions: (() -> Void)?
     var onShowSettings: (() -> Void)?
+    var onShowClipboard: (() -> Void)?
     var onSelectMode: ((FormattingMode) -> Void)?
 
     private(set) var state: RecordingState = .idle {
@@ -64,6 +65,12 @@ final class StatusItemController: NSObject {
 
         menu.addItem(.separator())
 
+        let clipboardItem = NSMenuItem(
+            title: "Clipboard History…", action: #selector(showClipboard), keyEquivalent: ""
+        )
+        clipboardItem.target = self
+        menu.addItem(clipboardItem)
+
         let settings = NSMenuItem(
             title: "Settings…", action: #selector(showSettings), keyEquivalent: ","
         )
@@ -92,6 +99,10 @@ final class StatusItemController: NSObject {
 
     @objc private func showPermissions() {
         onShowPermissions?()
+    }
+
+    @objc private func showClipboard() {
+        onShowClipboard?()
     }
 
     @objc private func selectMode(_ sender: NSMenuItem) {

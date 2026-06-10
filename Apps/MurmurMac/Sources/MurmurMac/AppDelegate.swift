@@ -1,10 +1,12 @@
 import AppKit
+import KeyboardShortcuts
 import MurmurCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItemController: StatusItemController!
     private var dictation: DictationController!
+    private var clipboardPanel: ClipboardPanelController!
     private let permissions = PermissionsWindowController()
     private let settings = SettingsWindowController()
     private let clipboard = ClipboardController()
@@ -25,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         dictation = DictationController()
         settings.transcriber = dictation.transcriber
+        settings.clipStore = clipboard.store
         dictation.onStateChange = { [weak self] state in
             self?.statusItemController.setState(state)
         }
@@ -41,6 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         dictation.start()
         clipboard.start()
+
+        clipboardPanel = ClipboardPanelController(store: clipboard.store)
+        clipboardPanel.onPermissionProblem = { [weak self] in self?.permissions.show() }
+        statusItemController.onShowClipboard = { [weak self] in self?.clipboardPanel.show() }
+        KeyboardShortcuts.onKeyDown(for: .clipboardPanel) { [weak self] in
+            self?.clipboardPanel.toggle()
+        }
 
         if permissions.needsOnboarding {
             permissions.show()

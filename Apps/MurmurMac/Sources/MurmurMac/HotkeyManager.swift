@@ -5,6 +5,10 @@ import MurmurCore
 extension KeyboardShortcuts.Name {
     /// Optional user-customizable hold-to-talk combo (alternative to right ⌘).
     static let holdToDictate = Self("holdToDictate")
+    /// Clipboard history panel (PRD default ⌘⇧V).
+    static let clipboardPanel = Self(
+        "clipboardPanel", default: .init(.v, modifiers: [.command, .shift])
+    )
 }
 
 /// Detects hold-to-talk: the default is holding right ⌘ (a bare modifier, so
