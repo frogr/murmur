@@ -150,5 +150,26 @@ available.
 - [ ] Settings → Clipboard: capture toggle stops new captures; Clear
       history removes everything except pinned; retention pickers persist.
 
+## M11 — transcripts in history
+
+- [ ] Dictate something; open ⌘⇧V — the transcript is in history with the
+      Murmur icon as source (saved once, not double-captured by the
+      insertion paste).
+- [ ] Settings → Clipboard → "Save dictation transcripts to history" off:
+      new dictations stop appearing in history; copies still captured.
+
 **GATE 3 (PRD):** copy 5 things, then paste the 3rd from the panel
 without touching the mouse (⌘⇧V → ↓↓ → ⏎).
+
+## Quality bar — leak check (audio pipeline)
+
+With the app running (`pgrep Murmur` for the pid):
+
+- [ ] `leaks <pid>` at idle reports 0 leaks (verified automatically at
+      M11: "0 leaks for 0 total leaked bytes").
+- [ ] Dictate 5+ times, then `leaks <pid>` again — still 0 leaks and
+      memory returns near baseline (the capture tap and engine are torn
+      down per dictation).
+- [ ] Key-release → inserted text < 1.5 s for a 10 s utterance (Base
+      model, M-series) — timing logged in Console under subsystem
+      `com.murmur`, category `Dictation`.

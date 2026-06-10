@@ -42,6 +42,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate()
             alert.runModal()
         }
+        dictation.onTranscript = { [weak self] text in
+            // M11: transcripts land in clipboard history (toggleable in
+            // Settings → Clipboard); the live insertion itself is marked
+            // transient so the monitor never double-captures it.
+            self?.clipboard.saveTranscript(text)
+        }
         dictation.start()
         clipboard.start()
 
