@@ -36,9 +36,7 @@ final class SettingsWindowController {
             self.window = window
         }
         modelsModel?.refresh()
-        window?.center()
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        window?.showFrontmost()
     }
 }
 

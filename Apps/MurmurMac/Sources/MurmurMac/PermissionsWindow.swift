@@ -1,16 +1,26 @@
 import AppKit
 import CaptureKit
 import InsertKit
+import MurmurCore
 import SwiftUI
 
 /// Live permission state, polled so grants made in System Settings are
-/// detected without relaunching.
+/// detected without relaunching. Fires edge callbacks when a permission
+/// flips to granted so the app can react immediately (rearm hotkeys,
+/// dismiss the window) instead of waiting for a relaunch.
 @MainActor
 final class PermissionsModel: ObservableObject {
     @Published var microphone: MicrophonePermission.Status = MicrophonePermission.status
     @Published var accessibility: Bool = AccessibilityPermission.isTrusted
 
+    /// Fired the moment Accessibility transitions untrusted → trusted.
+    var onAccessibilityGranted: (() -> Void)?
+    /// Fired the moment the last missing permission is granted.
+    var onAllGranted: (() -> Void)?
+
     private var timer: Timer?
+    /// Pure, unit-tested edge detection (see PermissionGate in MurmurCore).
+    private var gate = PermissionGate()
 
     var allGranted: Bool {
         if case .granted = microphone, accessibility { return true }
@@ -19,6 +29,7 @@ final class PermissionsModel: ObservableObject {
 
     func startPolling() {
         refresh()
+        guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
@@ -32,6 +43,13 @@ final class PermissionsModel: ObservableObject {
     func refresh() {
         microphone = MicrophonePermission.status
         accessibility = AccessibilityPermission.isTrusted
+
+        let micGranted = { if case .granted = microphone { return true } else { return false } }()
+        let transitions = gate.update(
+            microphoneGranted: micGranted, accessibilityTrusted: accessibility
+        )
+        if transitions.accessibilityJustGranted { onAccessibilityGranted?() }
+        if transitions.becameAllGranted { onAllGranted?() }
     }
 
     func requestMicrophone() {
@@ -45,12 +63,31 @@ final class PermissionsModel: ObservableObject {
 final class PermissionsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let model = PermissionsModel()
+    private var dismissTask: Task<Void, Never>?
+
+    /// Called once when Accessibility is granted, so the app can rearm the
+    /// global hotkey monitors (monitors installed before trust never fire).
+    var onAccessibilityGranted: (() -> Void)? {
+        get { model.onAccessibilityGranted }
+        set { model.onAccessibilityGranted = newValue }
+    }
+
+    override init() {
+        super.init()
+        // Once everything is granted, briefly show the confirmation, then
+        // dismiss the window on its own — no manual close, no relaunch.
+        model.onAllGranted = { [weak self] in
+            self?.scheduleAutoDismiss()
+        }
+    }
 
     var needsOnboarding: Bool {
         !model.allGranted
     }
 
     func show() {
+        dismissTask?.cancel()
+        dismissTask = nil
         model.refresh()
         if window == nil {
             let window = NSWindow(
@@ -66,12 +103,21 @@ final class PermissionsWindowController: NSObject, NSWindowDelegate {
             self.window = window
         }
         model.startPolling()
-        window?.center()
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        window?.showFrontmost()
+    }
+
+    private func scheduleAutoDismiss() {
+        dismissTask?.cancel()
+        dismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            self?.model.stopPolling()
+            self?.window?.close()
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
+        dismissTask?.cancel()
         model.stopPolling()
     }
 }

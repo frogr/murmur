@@ -30,6 +30,13 @@ final class HUDModel: ObservableObject {
     }
 }
 
+/// Hosting view that responds to the first click even though the HUD panel
+/// never becomes key (the target app keeps focus) — without this, the
+/// Replace button needs two clicks.
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Borderless floating pill shown near the bottom of the screen while a
 /// dictation is in flight. Non-activating so focus stays in the target app.
 @MainActor
@@ -52,7 +59,7 @@ final class HUDController {
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
-        panel.contentView = NSHostingView(rootView: HUDPillView(model: model))
+        panel.contentView = FirstMouseHostingView(rootView: HUDPillView(model: model))
     }
 
     func show() {

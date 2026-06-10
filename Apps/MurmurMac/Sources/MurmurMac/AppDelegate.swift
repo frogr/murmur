@@ -13,6 +13,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItemController = StatusItemController()
+        // Granting Accessibility makes a global event monitor that was
+        // installed before trust start receiving events only after a
+        // reinstall — rearm so right-⌘ works without a relaunch.
+        permissions.onAccessibilityGranted = { [weak self] in
+            self?.dictation.rearmHotkeys()
+        }
         statusItemController.onShowPermissions = { [weak self] in self?.permissions.show() }
         statusItemController.onShowSettings = { [weak self] in self?.settings.show() }
         statusItemController.onSelectMode = { [weak self] mode in
@@ -39,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.messageText = "Murmur"
             alert.informativeText = message
             alert.alertStyle = .warning
-            NSApp.activate()
+            NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
         }
         dictation.onTranscript = { [weak self] text in

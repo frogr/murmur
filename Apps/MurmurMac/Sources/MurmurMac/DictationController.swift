@@ -47,6 +47,12 @@ final class DictationController {
         self.transcriber = transcriber
     }
 
+    /// Reinstalls the global hotkey monitor after Accessibility is granted,
+    /// so right-⌘ works without a relaunch.
+    func rearmHotkeys() {
+        hotkey.rearm()
+    }
+
     func start() {
         capture.levelHandler = { [weak self] level in
             DispatchQueue.main.async {

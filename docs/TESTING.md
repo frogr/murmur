@@ -31,6 +31,19 @@ Security → Accessibility to simulate a clean machine).
 - [ ] Clicking **Open Settings** next to Accessibility opens System
       Settings → Accessibility; toggling Murmur on flips the row green
       within ~1s (live grant detection).
+- [ ] **Window comes to front:** launch Murmur while another app (Chrome)
+      is frontmost and onboarding is needed — the Welcome window appears
+      *in front* and Murmur becomes the active app (it does not open hidden
+      behind the other app). Verified live: cold launch flips frontmost
+      from Chrome to Murmur.
+- [ ] **Auto-dismiss + no relaunch:** with the Welcome window open, grant
+      the last missing permission (e.g. toggle Accessibility on in System
+      Settings) — the window shows the green "All set" confirmation and
+      then closes itself within ~1.5s. No manual close needed.
+- [ ] **Hotkey works without relaunch:** immediately after granting
+      Accessibility (no app restart), hold right ⌘ — dictation triggers.
+      (The global monitor is reinstalled on the grant; a monitor installed
+      before trust would otherwise stay dead until relaunch.)
 - [ ] With both granted: hold **right ⌘** — menu bar icon switches to the
       recording state and a floating pill appears bottom-center with a live
       waveform that reacts when you speak.

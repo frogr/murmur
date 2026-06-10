@@ -110,8 +110,9 @@ final class ClipboardPanelController {
     private func paste(_ item: ClipItem) {
         hide()
         Task { [inserter, log, weak self] in
-            // Give the previous app a beat to take key focus back.
-            try? await Task.sleep(for: .milliseconds(120))
+            // Give the previous app a beat to take key focus back. 120ms is
+            // sometimes too short — the synthetic ⌘V then fires into a void.
+            try? await Task.sleep(for: .milliseconds(300))
             do {
                 switch item.type {
                 case .text, .link:

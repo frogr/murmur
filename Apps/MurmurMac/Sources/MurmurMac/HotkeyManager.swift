@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import KeyboardShortcuts
 import MurmurCore
 
@@ -29,15 +30,7 @@ final class HotkeyManager {
     private static let rightCommandKeyCode: UInt16 = 54
 
     func start() {
-        guard globalMonitor == nil else { return }
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            // Global monitor callbacks arrive on the main thread.
-            MainActor.assumeIsolated { self?.handleFlagsChanged(event) }
-        }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            MainActor.assumeIsolated { self?.handleFlagsChanged(event) }
-            return event
-        }
+        installEventMonitors()
 
         KeyboardShortcuts.onKeyDown(for: .holdToDictate) { [weak self] in
             guard let self, !self.shortcutHeld else { return }
@@ -49,7 +42,28 @@ final class HotkeyManager {
             self.shortcutHeld = false
             self.endIfDone()
         }
-        log.info("hotkey monitors installed")
+    }
+
+    /// Reinstalls the global flagsChanged monitor. A global monitor added
+    /// while the app is not yet Accessibility-trusted never receives events,
+    /// so call this right after trust is granted to make right-⌘ work without
+    /// a relaunch.
+    func rearm() {
+        installEventMonitors()
+    }
+
+    private func installEventMonitors() {
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            // Global monitor callbacks arrive on the main thread.
+            MainActor.assumeIsolated { self?.handleFlagsChanged(event) }
+        }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            MainActor.assumeIsolated { self?.handleFlagsChanged(event) }
+            return event
+        }
+        log.info("hotkey monitors installed (trusted=\(AXIsProcessTrusted(), privacy: .public))")
     }
 
     func stop() {
