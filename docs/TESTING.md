@@ -104,3 +104,27 @@ llama-smoke` — prints a cleaned version of a rambling test sentence.
 - [ ] Reopen Mode with Slack frontmost: Bullets still checked (remembered
       per bundle ID, survives relaunch).
 - [ ] Settings… → Default mode changes what unconfigured apps use.
+
+## M8 — fast-insert-then-upgrade (PHASE 2 GATE)
+
+Prereq: Qwen model downloaded (Settings → AI cleanup) or an Apple
+Intelligence build; a non-raw mode set for the target app.
+
+- [ ] Dictate a rambling sentence ("um so basically i i think we should uh
+      ship it on friday no wait thursday"): rule-cleaned text appears
+      immediately (<1.5s after release), pill switches to
+      "Inserted — refining…".
+- [ ] Within ~3s the pill shows "AI version ready" with a **Replace**
+      button; clicking it swaps the inserted text for the clean version
+      ("We should ship the feature on Thursday.") without stealing focus.
+- [ ] Ignore the offer: it disappears on its own (~5s); inserted text
+      stays.
+- [ ] In an app set to Raw: no refining phase, pill closes right after
+      insertion, no LLM offer ever appears (raw mode still available).
+- [ ] Bullets mode in Slack: upgraded text arrives as "- " bullets.
+- [ ] With the Qwen model deleted and no Apple Intelligence: dictation
+      still works exactly as in Phase 1 (insertion never blocks on the
+      LLM layer).
+
+**GATE 2 (PRD):** rambling speech becomes clean text; raw mode still
+available.

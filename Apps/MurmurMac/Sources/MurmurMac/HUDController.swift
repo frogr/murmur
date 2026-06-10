@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Model behind the HUD pill: a rolling window of audio levels plus a phase
-/// label ("Listening…" vs "Transcribing…").
+/// (listening / transcribing / refining / upgrade offer).
 @MainActor
 final class HUDModel: ObservableObject {
     static let barCount = 36
@@ -13,6 +13,10 @@ final class HUDModel: ObservableObject {
     enum Phase {
         case listening
         case transcribing
+        /// Inserted already; LLM still racing its budget.
+        case refining
+        /// LLM result ready — one click replaces the inserted text.
+        case upgradeOffer(replace: () -> Void)
     }
 
     func push(level: Float) {
@@ -32,10 +36,11 @@ final class HUDModel: ObservableObject {
 final class HUDController {
     private let panel: NSPanel
     let model = HUDModel()
+    private var autoHideTask: Task<Void, Never>?
 
     init() {
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 260, height: 56),
+            contentRect: NSRect(x: 0, y: 0, width: 280, height: 56),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: true
@@ -51,7 +56,9 @@ final class HUDController {
     }
 
     func show() {
+        cancelAutoHide()
         model.reset()
+        panel.ignoresMouseEvents = true
         position()
         panel.orderFrontRegardless()
     }
@@ -60,12 +67,42 @@ final class HUDController {
         model.phase = .transcribing
     }
 
+    /// Inserted; LLM still working. Subtle state, auto-resolved by either
+    /// an upgrade offer or hide().
+    func showRefining() {
+        model.phase = .refining
+    }
+
+    /// Offers the LLM replacement; auto-dismisses after a few seconds.
+    func showUpgradeOffer(replace: @escaping () -> Void) {
+        model.phase = .upgradeOffer(replace: replace)
+        panel.ignoresMouseEvents = false
+        panel.orderFrontRegardless()
+        scheduleAutoHide(after: .seconds(5))
+    }
+
     func hide() {
+        cancelAutoHide()
+        panel.ignoresMouseEvents = true
         panel.orderOut(nil)
     }
 
     func push(level: Float) {
         model.push(level: level)
+    }
+
+    private func scheduleAutoHide(after duration: Duration) {
+        cancelAutoHide()
+        autoHideTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            self?.hide()
+        }
+    }
+
+    private func cancelAutoHide() {
+        autoHideTask?.cancel()
+        autoHideTask = nil
     }
 
     private func position() {
@@ -95,10 +132,24 @@ struct HUDPillView: View {
                 Text("Transcribing…")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+            case .refining:
+                Image(systemName: "sparkles")
+                    .foregroundStyle(.purple)
+                Text("Inserted — refining…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            case .upgradeOffer(let replace):
+                Image(systemName: "sparkles")
+                    .foregroundStyle(.purple)
+                Text("AI version ready")
+                    .font(.callout)
+                Button("Replace") { replace() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
             }
         }
         .padding(.horizontal, 18)
-        .frame(width: 260, height: 56)
+        .frame(width: 280, height: 56)
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(Capsule().strokeBorder(.separator, lineWidth: 0.5))
     }

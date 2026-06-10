@@ -1,6 +1,7 @@
 import AppKit
 import CaptureKit
 import InsertKit
+import LlamaEngine
 import MurmurCore
 import RefineKit
 import TranscribeKit
@@ -9,8 +10,10 @@ extension SettingKey where Value == String {
     static let preferredInputDeviceUID = SettingKey<String>("preferredInputDeviceUID", default: "")
 }
 
-/// Glue between hotkey, capture, HUD, transcription, and (from M4 on)
-/// insertion.
+/// Glue between hotkey, capture, HUD, transcription, refinement, and
+/// insertion. Owns the PRD's hard latency rule: insertion NEVER waits for
+/// the LLM — rule-refined text goes in fast, an LLM upgrade is offered via
+/// the HUD only if it lands within budget.
 @MainActor
 final class DictationController {
     private let hotkey = HotkeyManager()
@@ -19,6 +22,13 @@ final class DictationController {
     private let inserter = TextInserter()
     private let dictionaryStore = PersonalDictionaryStore()
     let transcriber: WhisperKitTranscriber
+
+    private let foundationModels = FoundationModelsEngine()
+    private let llama = LlamaEngine()
+
+    /// LLM result must land within this window after key release (PRD: 3s).
+    private static let llmBudget: TimeInterval = 3.0
+
     private let log = Log.logger(category: "Dictation")
 
     /// UI hooks owned by the app (status icon, error surfaces).
@@ -26,6 +36,8 @@ final class DictationController {
     var onPermissionProblem: (() -> Void)?
     var onError: ((String) -> Void)?
     var onTranscript: ((String) -> Void)?
+
+    private var targetBundleID: String?
 
     private(set) var state: RecordingState = .idle {
         didSet { onStateChange?(state) }
@@ -45,9 +57,21 @@ final class DictationController {
         hotkey.onHoldEnded = { [weak self] in self?.endDictation() }
         hotkey.start()
 
-        // Pre-warm the model off the latency-critical path.
+        // Pre-warm the ASR model off the latency-critical path.
         Task.detached(priority: .utility) { [transcriber] in
             try? await transcriber.prepare()
+        }
+        prewarmLLMIfNeeded()
+    }
+
+    /// Loads the local LLM in the background when any mode actually uses it
+    /// (keeps ~2 GB out of memory for raw-only users).
+    func prewarmLLMIfNeeded() {
+        let policy = SettingsStore.shared.get(.modePolicy)
+        guard policy.defaultMode != .raw || !policy.perApp.isEmpty else { return }
+        Task.detached(priority: .utility) { [foundationModels, llama] in
+            if await foundationModels.isAvailable { return }
+            try? await llama.prepare()
         }
     }
 
@@ -57,6 +81,7 @@ final class DictationController {
             onPermissionProblem?()
             return
         }
+        targetBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         applyPreferredDevice()
         do {
             try capture.start()
@@ -67,10 +92,11 @@ final class DictationController {
         }
         state = .recording
         hud.show()
-        // Warm the model while the user is still speaking.
+        // Warm models while the user is still speaking.
         Task.detached(priority: .userInitiated) { [transcriber] in
             try? await transcriber.prepare()
         }
+        prewarmLLMIfNeeded()
     }
 
     private func endDictation() {
@@ -79,43 +105,107 @@ final class DictationController {
         state = .transcribing
         hud.showTranscribing()
 
+        let released = Date()
         Task { [weak self] in
-            await self?.finish(recording: recording)
+            await self?.finish(recording: recording, releasedAt: released)
         }
     }
 
-    private func finish(recording: AudioCapture.Recording) async {
-        defer {
-            hud.hide()
-            state = .idle
-        }
+    private func finish(recording: AudioCapture.Recording, releasedAt: Date) async {
+        let dictionary = DictionaryRefiner(entries: dictionaryStore.load())
+        let mode = SettingsStore.shared.get(.modePolicy).mode(for: targetBundleID)
+
+        let inserted: String
         do {
-            let started = Date()
             let result = try await transcriber.transcribe(
                 samples: recording.samples, sampleRate: recording.sampleRate
             )
-            let elapsed = Date().timeIntervalSince(started)
-            log.info("transcribed \(recording.duration, format: .fixed(precision: 1), privacy: .public)s of audio in \(elapsed, format: .fixed(precision: 2), privacy: .public)s")
-            guard !result.text.isEmpty else { return }
-            // Rules normalize first; the user's dictionary has the last word.
-            let chain = RefinerChain([
-                RuleRefiner(),
-                DictionaryRefiner(entries: dictionaryStore.load())
-            ])
-            let refined = await chain.refine(result.text)
-            guard !refined.isEmpty else { return }
-            onTranscript?(refined)
-            try await inserter.insert(refined)
+            let fast = await RefinerChain([RuleRefiner(), dictionary]).refine(result.text)
+            guard !fast.isEmpty else {
+                hud.hide()
+                state = .idle
+                return
+            }
+            // Hard rule: insert fast, never wait for the LLM.
+            try await inserter.insert(fast)
+            inserted = fast
+            let elapsed = Date().timeIntervalSince(releasedAt)
+            log.info("inserted after \(elapsed, format: .fixed(precision: 2), privacy: .public)s")
+            onTranscript?(fast)
         } catch TextInserter.InsertError.notTrusted {
             onPermissionProblem?()
+            hud.hide()
+            state = .idle
+            return
         } catch TranscriberError.audioTooShort {
-            // A tap of the hotkey; nothing to do.
+            hud.hide()
+            state = .idle
+            return
         } catch TranscriberError.modelNotDownloaded {
             onError?("No transcription model downloaded yet. Open Settings → Transcription model and download one.")
+            hud.hide()
+            state = .idle
+            return
         } catch {
-            log.error("transcription failed: \(error, privacy: .public)")
+            log.error("dictation failed: \(error, privacy: .public)")
             onError?("Transcription failed: \(error.localizedDescription)")
+            hud.hide()
+            state = .idle
+            return
         }
+
+        state = .idle
+        await offerUpgrade(
+            of: inserted, mode: mode, dictionary: dictionary, releasedAt: releasedAt
+        )
+    }
+
+    /// Races the LLM against the remaining budget; on success the HUD offers
+    /// a one-click replacement, otherwise the result is discarded (PRD).
+    private func offerUpgrade(
+        of inserted: String,
+        mode: FormattingMode,
+        dictionary: DictionaryRefiner,
+        releasedAt: Date
+    ) async {
+        guard mode != .raw, let engine = await currentEngine() else {
+            hud.hide()
+            return
+        }
+        let remaining = Self.llmBudget - Date().timeIntervalSince(releasedAt)
+        guard remaining > 0.2 else {
+            hud.hide()
+            return
+        }
+        hud.showRefining()
+
+        let refiner = LLMRefiner(engine: engine, mode: mode)
+        let upgraded = await withTimeout(seconds: remaining) {
+            try await refiner.refine(inserted)
+        }.map(dictionary.refineSync) // user's terms win even over the LLM
+
+        guard let upgraded, upgraded != inserted else {
+            hud.hide()
+            return
+        }
+        log.info("LLM upgrade ready in \(Date().timeIntervalSince(releasedAt), format: .fixed(precision: 2), privacy: .public)s")
+        hud.showUpgradeOffer { [weak self] in
+            guard let self else { return }
+            self.hud.hide()
+            Task {
+                do {
+                    try await self.inserter.replaceLastInsertion(with: upgraded)
+                } catch {
+                    self.onError?("Could not replace the inserted text: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    private func currentEngine() async -> (any LLMEngine)? {
+        if await foundationModels.isAvailable { return foundationModels }
+        if await llama.isAvailable { return llama }
+        return nil
     }
 
     private func applyPreferredDevice() {
@@ -127,5 +217,24 @@ final class DictationController {
             return
         }
         capture.preferredDeviceID = device.id
+    }
+}
+
+/// Runs `operation` with a wall-clock budget; returns nil on timeout or
+/// error. (llama.cpp decode isn't cancellable mid-loop — on timeout the
+/// task finishes in the background and its result is discarded.)
+private func withTimeout<T: Sendable>(
+    seconds: TimeInterval,
+    _ operation: @escaping @Sendable () async throws -> T
+) async -> T? {
+    await withTaskGroup(of: T?.self) { group in
+        group.addTask { try? await operation() }
+        group.addTask {
+            try? await Task.sleep(for: .seconds(seconds))
+            return nil
+        }
+        let first = await group.next() ?? nil
+        group.cancelAll()
+        return first
     }
 }

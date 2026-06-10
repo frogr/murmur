@@ -51,21 +51,37 @@ public final class TextInserter: @unchecked Sendable {
         return true
     }
 
+    /// Replaces the just-inserted text with an upgraded version: ⌘Z undoes
+    /// the paste in the target app, then the new text is inserted. Used by
+    /// the LLM upgrade flow; only valid right after a successful insert.
+    public func replaceLastInsertion(with text: String) async throws {
+        guard AccessibilityPermission.isTrusted else {
+            throw InsertError.notTrusted
+        }
+        try postKeystroke(CGKeyCode(kVK_ANSI_Z), flags: .maskCommand)
+        try? await Task.sleep(for: .milliseconds(150))
+        try await insert(text)
+    }
+
     private func postCommandV() throws {
+        try postKeystroke(CGKeyCode(kVK_ANSI_V), flags: .maskCommand)
+    }
+
+    private func postKeystroke(_ key: CGKeyCode, flags: CGEventFlags) throws {
         let source = CGEventSource(stateID: .combinedSessionState)
-        // Don't let the user's still-held hotkey modifiers leak into ⌘V.
+        // Don't let the user's still-held hotkey modifiers leak in.
         source?.setLocalEventsFilterDuringSuppressionState(
             [.permitLocalKeyboardEvents, .permitLocalMouseEvents],
             state: .eventSuppressionStateSuppressionInterval
         )
         guard
-            let keyDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-            let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
+            let keyDown = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
+            let keyUp = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false)
         else {
             throw InsertError.eventCreationFailed
         }
-        keyDown.flags = .maskCommand
-        keyUp.flags = .maskCommand
+        keyDown.flags = flags
+        keyUp.flags = flags
         keyDown.post(tap: .cghidEventTap)
         keyUp.post(tap: .cghidEventTap)
     }
