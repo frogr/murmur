@@ -4,6 +4,13 @@ Integration paths that need a human (hotkeys, microphone, Accessibility,
 permission dialogs). Run after `make build` with `open build/Murmur.app`.
 Unit-testable logic is covered by `make test` instead.
 
+**Before testing on a real machine, run `make setup-signing` once.** Without
+it the app is ad-hoc signed and macOS drops the Accessibility grant on every
+rebuild (it looks granted but isn't), so the hotkey silently stops working.
+The setup creates a stable local signing identity; if you already rebuilt
+once, also remove the stale "Murmur" row from System Settings → Privacy &
+Security → Accessibility (− button) before re-granting.
+
 Two headless end-to-end harnesses cover the gate *machinery* without a
 human (run them first; both print PASS):
 
