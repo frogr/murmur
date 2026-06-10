@@ -49,8 +49,14 @@ public actor WhisperKitTranscriber: Transcriber {
             throw TranscriberError.modelNotDownloaded
         }
         let folder = WhisperModelCatalog.folder(for: variant)
+        // Pin downloadBase + tokenizerFolder to our Application Support tree.
+        // Otherwise WhisperKit's tokenizer load falls back to the Hub default
+        // (~/Documents/huggingface), which trips the macOS "access your
+        // Documents folder" TCC prompt on every launch. See DECISIONS.md.
         let config = WhisperKitConfig(
+            downloadBase: WhisperModelCatalog.modelsRoot(),
             modelFolder: folder.path,
+            tokenizerFolder: folder,
             load: true
         )
         pipeline = try await WhisperKit(config)

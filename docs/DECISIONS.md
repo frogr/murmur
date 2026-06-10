@@ -30,6 +30,17 @@ The xcframework can't be a SwiftPM URL binaryTarget because the release zip
 nests it under `build-apple/`; it's a path binaryTarget populated by
 `make deps` (automatic from `make build`/`make test`).
 
+## 2026-06-10 — WhisperKit caches pinned to Application Support
+
+WhisperKit loads the tokenizer from the HuggingFace Hub via
+swift-transformers' HubApi, which defaults its cache to
+`~/Documents/huggingface`. Reading there trips the macOS "wants to access
+your Documents folder" TCC prompt on launch — confusing for a dictation
+app. `WhisperKitTranscriber.prepare()` now sets `downloadBase` and
+`tokenizerFolder` to Murmur's Application Support models tree, so nothing
+touches Documents. Verified: after clearing `~/Documents/huggingface`, a
+full transcribe run does not recreate it.
+
 ## 2026-06-10 — Batch transcription first; streaming deferred
 
 The PRD's M3 says "streaming if supported". WhisperKit supports streaming
