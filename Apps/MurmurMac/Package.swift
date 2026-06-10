@@ -29,6 +29,16 @@ let package = Package(
                 .product(name: "ClipKit", package: "ClipKit"),
                 .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts")
             ]
+        ),
+        // Headless GATE-1-machinery check (say -> WhisperKit -> refiners);
+        // not shipped. swift run murmur-smoke
+        .executableTarget(
+            name: "murmur-smoke",
+            dependencies: [
+                .product(name: "MurmurCore", package: "MurmurCore"),
+                .product(name: "RefineKit", package: "RefineKit"),
+                .product(name: "TranscribeKit", package: "TranscribeKit")
+            ]
         )
     ]
 )

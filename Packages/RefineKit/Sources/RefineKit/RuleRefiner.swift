@@ -44,13 +44,14 @@ public struct RuleRefiner: TextRefiner {
 
     private func normalizePunctuationSpacing(_ text: String) -> String {
         var result = text
-        // Collapse punctuation runs left behind by filler removal: ", ," → ","
-        result = replace(result, pattern: #"([,.;:!?])(\s*[,.;:])+"#, with: "$1")
+        // Collapse punctuation runs left behind by filler removal (", ," →
+        // ","), but leave dot-runs alone — "..." is a deliberate ellipsis.
+        result = replace(result, pattern: #"([,.;:!?])(\s*[,;:])+"#, with: "$1")
         // No space before closing punctuation.
         result = replace(result, pattern: #"\s+([,.;:!?])"#, with: "$1")
         // Exactly one space after sentence punctuation (not inside numbers
-        // like 3.14 or 1,000).
-        result = replace(result, pattern: #"([,.;:!?])(?!\s|$|\d)"#, with: "$1 ")
+        // like 3.14 or 1,000, and not inside an ellipsis).
+        result = replace(result, pattern: #"([,.;:!?])(?!\s|$|\d|\.)"#, with: "$1 ")
         // Collapse whitespace runs.
         result = replace(result, pattern: #"[ \t]{2,}"#, with: " ")
         // Leading punctuation orphaned by a stripped filler ("Um, hello").
@@ -68,13 +69,16 @@ public struct RuleRefiner: TextRefiner {
                 characters[index] = Character(character.uppercased())
                 capitalizeNext = false
             } else if ".!?".contains(character) {
-                // A period inside a number (3.14) doesn't end a sentence.
+                let previous = index > characters.startIndex
+                    ? characters[characters.index(before: index)] : nil
+                let next = index < characters.index(before: characters.endIndex)
+                    ? characters[characters.index(after: index)] : nil
+                // A period inside a number (3.14) doesn't end a sentence,
+                // and neither does one inside an ellipsis ("is… a").
                 let isDecimalPoint = character == "."
-                    && index > characters.startIndex
-                    && index < characters.index(before: characters.endIndex)
-                    && characters[characters.index(before: index)].isNumber
-                    && characters[characters.index(after: index)].isNumber
-                if !isDecimalPoint {
+                    && previous?.isNumber == true && next?.isNumber == true
+                let isEllipsis = character == "." && (previous == "." || next == ".")
+                if !isDecimalPoint && !isEllipsis {
                     capitalizeNext = true
                 }
             }

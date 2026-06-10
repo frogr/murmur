@@ -116,8 +116,10 @@ run headless from the CLI.
 
 Integration paths that need a human (hotkeys, microphone, permission
 grants, cross-app insertion) are scripted as a manual checklist in
-[docs/TESTING.md](docs/TESTING.md). An end-to-end LLM check runs headless:
-`swift run --package-path Packages/LlamaEngine llama-smoke`.
+[docs/TESTING.md](docs/TESTING.md). Two end-to-end checks run headless:
+`swift run --package-path Apps/MurmurMac murmur-smoke` (speech → ASR →
+refinement) and `swift run --package-path Packages/LlamaEngine llama-smoke`
+(LLM cleanup).
 
 ## Building future apps on these packages
 

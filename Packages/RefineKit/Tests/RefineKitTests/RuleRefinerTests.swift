@@ -83,6 +83,12 @@ struct RuleRefinerTests {
         #expect(refiner.refineSync("one, two") == "One, two")
     }
 
+    @Test func doesNotCapitalizeAfterEllipsis() {
+        // Whisper emits "..." for trailing/hesitant speech mid-sentence.
+        #expect(refiner.refineSync("the app is... a bit slow")
+            == "The app is... a bit slow")
+    }
+
     @Test func uppercasesLonePronounI() {
         #expect(refiner.refineSync("so i said i would") == "So I said I would")
     }

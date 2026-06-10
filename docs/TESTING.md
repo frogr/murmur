@@ -4,6 +4,19 @@ Integration paths that need a human (hotkeys, microphone, Accessibility,
 permission dialogs). Run after `make build` with `open build/Murmur.app`.
 Unit-testable logic is covered by `make test` instead.
 
+Two headless end-to-end harnesses cover the gate *machinery* without a
+human (run them first; both print PASS):
+
+- `swift run --package-path Apps/MurmurMac murmur-smoke` — GATE 1 path:
+  synthesized speech → WhisperKit → rule + dictionary refinement
+  (downloads the base.en model on first run).
+- `swift run --package-path Packages/LlamaEngine llama-smoke` — GATE 2
+  path: rambling text → local LLM cleanup (needs the Qwen model from
+  Settings → AI cleanup).
+
+What remains below is the human part: real microphone, real hotkeys, real
+permission dialogs, real target apps.
+
 ## M2 — hotkey, HUD, mic onboarding
 
 Setup: launch the app fresh (first launch: `tccutil reset Microphone
