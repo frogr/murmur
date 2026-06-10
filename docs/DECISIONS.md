@@ -2,6 +2,26 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-10 — KeyboardShortcuts vendored; right ⌘ handled natively
+
+Two related deviations around the hotkey:
+
+1. **Vendored dependency.** `sindresorhus/KeyboardShortcuts` v2.4.0 is
+   vendored at `Packages/Vendor/KeyboardShortcuts` (MIT) instead of fetched
+   from GitHub, because its `Recorder.swift` uses the `#Preview` macro and
+   the SwiftUI previews macro plugin (`PreviewsMacros`) only ships with full
+   Xcode — not the Command Line Tools this machine builds with. The vendored
+   copy wraps the preview block in `#if ENABLE_KEYBOARDSHORTCUTS_PREVIEWS`;
+   that is the only change.
+
+2. **Bare-modifier hotkey.** The PRD's default hold-to-talk key is right ⌘ —
+   a bare modifier, which the KeyboardShortcuts library cannot represent
+   (it requires key+modifier combos). Right ⌘ hold/release is therefore
+   detected via `NSEvent` global+local `flagsChanged` monitors (keyCode 54),
+   which requires Accessibility trust — the same permission InsertKit needs
+   anyway. KeyboardShortcuts is still used for the user-customizable
+   alternative shortcut, per the PRD.
+
 ## 2026-06-10 — Swift Testing instead of XCTest
 
 Command Line Tools do not ship `XCTest.framework` (it comes with full Xcode),

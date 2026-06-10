@@ -5,13 +5,19 @@ let package = Package(
     name: "MurmurMac",
     platforms: [.macOS(.v14)],
     dependencies: [
-        .package(path: "../../Packages/MurmurCore")
+        .package(path: "../../Packages/MurmurCore"),
+        .package(path: "../../Packages/CaptureKit"),
+        // Vendored (v2.4.0, MIT) with #Preview compiled out — the SwiftUI
+        // previews macro plugin only ships with full Xcode. See DECISIONS.md.
+        .package(path: "../../Packages/Vendor/KeyboardShortcuts")
     ],
     targets: [
         .executableTarget(
             name: "MurmurMac",
             dependencies: [
-                .product(name: "MurmurCore", package: "MurmurCore")
+                .product(name: "MurmurCore", package: "MurmurCore"),
+                .product(name: "CaptureKit", package: "CaptureKit"),
+                .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts")
             ]
         )
     ]

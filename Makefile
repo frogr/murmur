@@ -1,6 +1,6 @@
 # Murmur build entry points. Requires only Swift Command Line Tools (no Xcode).
 
-PACKAGES := Packages/MurmurCore
+PACKAGES := Packages/MurmurCore Packages/CaptureKit
 APP_PKG  := Apps/MurmurMac
 
 # Work around broken CLT SwiftPM installs (see scripts/clt-fix.sh). Both are

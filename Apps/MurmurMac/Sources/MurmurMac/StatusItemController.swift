@@ -9,6 +9,9 @@ final class StatusItemController: NSObject {
     private let stateMenuItem = NSMenuItem(title: "Idle", action: nil, keyEquivalent: "")
     private let log = Log.logger(category: "StatusItem")
 
+    var onShowPermissions: (() -> Void)?
+    var onShowSettings: (() -> Void)?
+
     private(set) var state: RecordingState = .idle {
         didSet { applyState() }
     }
@@ -44,6 +47,25 @@ final class StatusItemController: NSObject {
         let menu = NSMenu()
         stateMenuItem.isEnabled = false
         menu.addItem(stateMenuItem)
+
+        let hint = NSMenuItem(title: "Hold right ⌘ to dictate", action: nil, keyEquivalent: "")
+        hint.isEnabled = false
+        menu.addItem(hint)
+
+        menu.addItem(.separator())
+
+        let settings = NSMenuItem(
+            title: "Settings…", action: #selector(showSettings), keyEquivalent: ","
+        )
+        settings.target = self
+        menu.addItem(settings)
+
+        let permissions = NSMenuItem(
+            title: "Permissions…", action: #selector(showPermissions), keyEquivalent: ""
+        )
+        permissions.target = self
+        menu.addItem(permissions)
+
         menu.addItem(.separator())
         let quit = NSMenuItem(
             title: "Quit Murmur",
@@ -52,5 +74,13 @@ final class StatusItemController: NSObject {
         )
         menu.addItem(quit)
         return menu
+    }
+
+    @objc private func showSettings() {
+        onShowSettings?()
+    }
+
+    @objc private func showPermissions() {
+        onShowPermissions?()
     }
 }
