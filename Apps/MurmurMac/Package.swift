@@ -10,6 +10,7 @@ let package = Package(
         .package(path: "../../Packages/TranscribeKit"),
         .package(path: "../../Packages/InsertKit"),
         .package(path: "../../Packages/RefineKit"),
+        .package(path: "../../Packages/LlamaEngine"),
         // Vendored (v2.4.0, MIT) with #Preview compiled out — the SwiftUI
         // previews macro plugin only ships with full Xcode. See DECISIONS.md.
         .package(path: "../../Packages/Vendor/KeyboardShortcuts")
@@ -23,6 +24,7 @@ let package = Package(
                 .product(name: "TranscribeKit", package: "TranscribeKit"),
                 .product(name: "InsertKit", package: "InsertKit"),
                 .product(name: "RefineKit", package: "RefineKit"),
+                .product(name: "LlamaEngine", package: "LlamaEngine"),
                 .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts")
             ]
         )

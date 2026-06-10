@@ -83,3 +83,14 @@ PRD test matrix: TextEdit, Safari, Slack, a terminal.
 **GATE 1 (PRD):** dictate a Slack message hands-free with your custom
 words correct — start to finish without touching the keyboard except
 right ⌘.
+
+## M6 — LLM engines
+
+Headless check (no human needed): `cd Packages/LlamaEngine && swift run
+llama-smoke` — prints a cleaned version of a rambling test sentence.
+
+- [ ] Settings… → AI cleanup: Apple Intelligence row shows the correct
+      status for this build ("Needs a build with the macOS 26 SDK" when
+      built with Command Line Tools).
+- [ ] Qwen download: progress to 100%, flips to Ready; Delete removes it
+      and the row offers Download again.

@@ -18,20 +18,24 @@ SWIFT_FLAGS := -Xswiftc -vfsoverlay -Xswiftc $(CLT_VFS) \
 	-Xbuild-tools-swiftc -vfsoverlay -Xbuild-tools-swiftc $(CLT_VFS)
 endif
 
-.PHONY: build debug test run clean
+.PHONY: build debug test run clean deps
+
+## Fetch binary dependencies (llama.cpp xcframework); no-op when present
+deps:
+	./scripts/fetch-llama.sh
 
 ## Build the release .app bundle at build/Murmur.app
-build:
+build: deps
 	swift build --package-path $(APP_PKG) -c release $(SWIFT_FLAGS)
 	./scripts/bundle.sh release
 
 ## Build a debug .app bundle
-debug:
+debug: deps
 	swift build --package-path $(APP_PKG) -c debug $(SWIFT_FLAGS)
 	./scripts/bundle.sh debug
 
 ## Run unit tests for every package that has them
-test:
+test: deps
 	@for pkg in $(PACKAGES); do \
 		echo "==> swift test ($$pkg)"; \
 		swift test --package-path $$pkg $(SWIFT_FLAGS) || exit 1; \

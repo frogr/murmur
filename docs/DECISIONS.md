@@ -2,6 +2,34 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-10 — LLM layer: llama.cpp instead of MLX; Foundation Models compile-gated
+
+The PRD's LLM layer names Apple Foundation Models as default with an MLX
+Swift fallback (Qwen2.5-3B-Instruct 4-bit). Two environment constraints on
+this machine force deviations in *engine plumbing*, not behavior:
+
+1. **Foundation Models — compile-gated, not dropped.** The framework exists
+   at runtime (macOS 26.1) but not in the build SDK (CLT ships the macOS
+   15.4 SDK; FoundationModels needs the macOS 26 SDK from Xcode 26).
+   `FoundationModelsEngine` is implemented behind
+   `#if canImport(FoundationModels)` with the PRD's availability check; on
+   this build it compiles to a stub that reports unavailable, and lights up
+   automatically when the project is built with a macOS 26 SDK.
+
+2. **MLX → llama.cpp.** MLX Swift compiles its Metal kernels at build time,
+   which requires the Metal toolchain — not part of the Command Line Tools
+   (`xcrun metal` does not exist here). Instead the fallback engine is
+   llama.cpp via its official prebuilt xcframework (pinned release,
+   sha256-verified by `scripts/fetch-llama.sh`), running the same
+   PRD-named model: Qwen2.5-3B-Instruct 4-bit (GGUF q4_k_m, official Qwen
+   build), downloadable in Settings like the ASR models. Same architecture
+   seam (`LLMEngine` protocol behind `LLMRefiner`/`TextRefiner`), so an
+   MLXEngine can be swapped in later without touching the chain.
+
+The xcframework can't be a SwiftPM URL binaryTarget because the release zip
+nests it under `build-apple/`; it's a path binaryTarget populated by
+`make deps` (automatic from `make build`/`make test`).
+
 ## 2026-06-10 — Batch transcription first; streaming deferred
 
 The PRD's M3 says "streaming if supported". WhisperKit supports streaming

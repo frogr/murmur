@@ -41,20 +41,22 @@ final class SettingsWindowController {
 struct SettingsRootView: View {
     @ObservedObject var models: ModelsModel
     @ObservedObject var dictionary: DictionaryModel
+    @StateObject private var llm = LLMModel()
 
     var body: some View {
         TabView {
-            GeneralSettingsView(models: models)
+            GeneralSettingsView(models: models, llm: llm)
                 .tabItem { Label("General", systemImage: "gearshape") }
             DictionaryEditorView(model: dictionary)
                 .tabItem { Label("Dictionary", systemImage: "character.book.closed") }
         }
-        .frame(width: 560, height: 520)
+        .frame(width: 560, height: 600)
     }
 }
 
 struct GeneralSettingsView: View {
     @ObservedObject var models: ModelsModel
+    @ObservedObject var llm: LLMModel
     @State private var devices: [AudioInputDevice] = []
     @State private var selectedUID: String = SettingsStore.shared.get(.preferredInputDeviceUID)
 
@@ -82,6 +84,7 @@ struct GeneralSettingsView: View {
                 }
             }
             ModelsSettingsSection(model: models)
+            LLMSettingsSection(model: llm)
         }
         .formStyle(.grouped)
         .onAppear {
