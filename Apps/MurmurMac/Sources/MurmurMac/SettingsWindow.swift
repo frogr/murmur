@@ -27,7 +27,7 @@ final class SettingsWindowController {
             let models = ModelsModel(transcriber: transcriber ?? WhisperKitTranscriber())
             modelsModel = models
             window.contentView = NSHostingView(
-                rootView: GeneralSettingsView(models: models)
+                rootView: SettingsRootView(models: models, dictionary: DictionaryModel())
             )
             self.window = window
         }
@@ -35,6 +35,21 @@ final class SettingsWindowController {
         window?.center()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
+    }
+}
+
+struct SettingsRootView: View {
+    @ObservedObject var models: ModelsModel
+    @ObservedObject var dictionary: DictionaryModel
+
+    var body: some View {
+        TabView {
+            GeneralSettingsView(models: models)
+                .tabItem { Label("General", systemImage: "gearshape") }
+            DictionaryEditorView(model: dictionary)
+                .tabItem { Label("Dictionary", systemImage: "character.book.closed") }
+        }
+        .frame(width: 560, height: 520)
     }
 }
 
@@ -69,7 +84,6 @@ struct GeneralSettingsView: View {
             ModelsSettingsSection(model: models)
         }
         .formStyle(.grouped)
-        .frame(width: 520, height: 480)
         .onAppear {
             devices = AudioDeviceManager.inputDevices()
         }

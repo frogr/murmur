@@ -68,3 +68,18 @@ PRD test matrix: TextEdit, Safari, Slack, a terminal.
       instead of failing silently.
 - [ ] Held-down right ⌘ does not interfere with the synthetic ⌘V (no "V"
       character or other shortcut firing in the target app).
+
+## M5 — refinement + dictionary (PHASE 1 GATE)
+
+- [ ] Settings… → Dictionary: add `wisper` → `Wispr`, `muh mur` → `Murmur`,
+      and a regex row. Entries survive app relaunch.
+- [ ] Dictate "um so i think the wisper app is uh great" — inserted text is
+      "So I think the Wispr app is great" (fillers gone, capitalized,
+      dictionary applied).
+- [ ] Dictate a sentence with a decimal ("the price is three point one
+      four") — no stray capitalization after the period.
+- [ ] Toggling a dictionary row off stops it applying; deleting removes it.
+
+**GATE 1 (PRD):** dictate a Slack message hands-free with your custom
+words correct — start to finish without touching the keyboard except
+right ⌘.

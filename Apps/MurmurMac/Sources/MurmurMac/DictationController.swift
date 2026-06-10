@@ -2,6 +2,7 @@ import AppKit
 import CaptureKit
 import InsertKit
 import MurmurCore
+import RefineKit
 import TranscribeKit
 
 extension SettingKey where Value == String {
@@ -16,6 +17,7 @@ final class DictationController {
     private let capture = AudioCapture()
     private let hud = HUDController()
     private let inserter = TextInserter()
+    private let dictionaryStore = PersonalDictionaryStore()
     let transcriber: WhisperKitTranscriber
     private let log = Log.logger(category: "Dictation")
 
@@ -95,8 +97,15 @@ final class DictationController {
             let elapsed = Date().timeIntervalSince(started)
             log.info("transcribed \(recording.duration, format: .fixed(precision: 1), privacy: .public)s of audio in \(elapsed, format: .fixed(precision: 2), privacy: .public)s")
             guard !result.text.isEmpty else { return }
-            onTranscript?(result.text)
-            try await inserter.insert(result.text)
+            // Rules normalize first; the user's dictionary has the last word.
+            let chain = RefinerChain([
+                RuleRefiner(),
+                DictionaryRefiner(entries: dictionaryStore.load())
+            ])
+            let refined = await chain.refine(result.text)
+            guard !refined.isEmpty else { return }
+            onTranscript?(refined)
+            try await inserter.insert(refined)
         } catch TextInserter.InsertError.notTrusted {
             onPermissionProblem?()
         } catch TranscriberError.audioTooShort {
