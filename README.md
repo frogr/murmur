@@ -28,6 +28,15 @@ download a Whisper model in *Settings → Transcription model* (Base
 English, ~290 MB, is a good default). Optionally download the Qwen LLM
 (*Settings → AI cleanup*) to enable prose/bullets/email modes.
 
+> **Make Accessibility stick across rebuilds.** Run `make setup-signing`
+> once before building. Without it the app is ad-hoc signed, whose identity
+> changes every build, so macOS silently drops the Accessibility grant each
+> time you rebuild (it looks granted in System Settings but isn't). The
+> setup creates a stable local signing identity so you grant once. If you
+> rebuilt before setting this up, remove the stale "Murmur" entry from
+> System Settings → Privacy & Security → Accessibility (− button) and
+> re-grant.
+
 Other targets:
 
 ```sh

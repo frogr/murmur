@@ -30,6 +30,32 @@ The xcframework can't be a SwiftPM URL binaryTarget because the release zip
 nests it under `build-apple/`; it's a path binaryTarget populated by
 `make deps` (automatic from `make build`/`make test`).
 
+## 2026-06-10 — Stable self-signed identity so Accessibility survives rebuilds
+
+Bug: granting Murmur Accessibility "did nothing" — the app stayed untrusted,
+the onboarding screen never advanced, and toggling Murmur in System Settings
+had no effect.
+
+Cause: the app was ad-hoc signed (`codesign -s -`). An ad-hoc signature's
+designated requirement is the binary's cdhash (verified:
+`designated => cdhash H"27fe…"`), which changes whenever the binary changes.
+macOS TCC keys the Accessibility grant to that requirement, so every rebuild
+with real code changes silently invalidated the grant. The stale System
+Settings entry pointed at an old cdhash, so toggling it never re-trusted the
+new binary.
+
+Fix: an optional stable self-signed code-signing identity ("Murmur Local
+Signing"), created once by `make setup-signing` (scripts/setup-signing.sh).
+Signing with a named certificate makes the designated requirement
+identity-based and cdhash-independent — proven by signing two binaries with
+different content and getting the same requirement:
+`identifier "com.murmur.mac" and certificate leaf = H"fb5e…"`. The grant
+therefore persists across rebuilds. `bundle.sh` uses the identity when
+present and falls back to ad-hoc otherwise (so a clean clone still builds
+with no keychain setup). After running `make setup-signing` the user removes
+any stale Murmur entry from System Settings → Accessibility (− button) and
+grants once.
+
 ## 2026-06-10 — WhisperKit caches pinned to Application Support
 
 WhisperKit loads the tokenizer from the HuggingFace Hub via

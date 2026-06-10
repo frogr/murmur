@@ -18,7 +18,12 @@ SWIFT_FLAGS := -Xswiftc -vfsoverlay -Xswiftc $(CLT_VFS) \
 	-Xbuild-tools-swiftc -vfsoverlay -Xbuild-tools-swiftc $(CLT_VFS)
 endif
 
-.PHONY: build debug test run clean deps
+.PHONY: build debug test run clean deps setup-signing
+
+## One-time: create a stable signing identity so Accessibility/mic grants
+## survive rebuilds (otherwise ad-hoc signing breaks them every build).
+setup-signing:
+	./scripts/setup-signing.sh
 
 ## Fetch binary dependencies (llama.cpp xcframework); no-op when present
 deps:

@@ -162,6 +162,11 @@ struct PermissionsView: View {
                 Label("All set — hold right ⌘ and start talking.", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                     .font(.callout)
+            } else if !model.accessibility {
+                Text("Toggled Murmur on but still \"Not granted\"? Remove Murmur from the list (select it, click −), then add it again. To make the grant survive rebuilds, run `make setup-signing` once.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(24)
