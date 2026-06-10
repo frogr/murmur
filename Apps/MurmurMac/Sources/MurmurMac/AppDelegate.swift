@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dictation: DictationController!
     private let permissions = PermissionsWindowController()
     private let settings = SettingsWindowController()
+    private let clipboard = ClipboardController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItemController = StatusItemController()
@@ -39,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.runModal()
         }
         dictation.start()
+        clipboard.start()
 
         if permissions.needsOnboarding {
             permissions.show()
