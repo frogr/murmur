@@ -29,12 +29,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate()
             alert.runModal()
         }
-        dictation.onTranscript = { text in
-            // Temporary destination until InsertKit lands in M4.
-            let pasteboard = NSPasteboard.general
-            pasteboard.clearContents()
-            pasteboard.setString(text, forType: .string)
-        }
         dictation.start()
 
         if permissions.needsOnboarding {

@@ -1,27 +1,7 @@
 import AppKit
-import ApplicationServices
 import CaptureKit
+import InsertKit
 import SwiftUI
-
-/// Accessibility trust, app-side for now (full management moves to InsertKit
-/// with milestone 4 — needed there for CGEvent posting; needed here already
-/// for the global hotkey monitor).
-enum AccessibilityPermission {
-    static var isTrusted: Bool {
-        AXIsProcessTrusted()
-    }
-
-    static func prompt() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
-        AXIsProcessTrustedWithOptions(options as CFDictionary)
-    }
-
-    static func openSystemSettings() {
-        let url = URL(string:
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-        NSWorkspace.shared.open(url)
-    }
-}
 
 /// Live permission state, polled so grants made in System Settings are
 /// detected without relaunching.

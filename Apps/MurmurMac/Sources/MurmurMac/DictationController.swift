@@ -1,5 +1,6 @@
 import AppKit
 import CaptureKit
+import InsertKit
 import MurmurCore
 import TranscribeKit
 
@@ -14,6 +15,7 @@ final class DictationController {
     private let hotkey = HotkeyManager()
     private let capture = AudioCapture()
     private let hud = HUDController()
+    private let inserter = TextInserter()
     let transcriber: WhisperKitTranscriber
     private let log = Log.logger(category: "Dictation")
 
@@ -94,6 +96,9 @@ final class DictationController {
             log.info("transcribed \(recording.duration, format: .fixed(precision: 1), privacy: .public)s of audio in \(elapsed, format: .fixed(precision: 2), privacy: .public)s")
             guard !result.text.isEmpty else { return }
             onTranscript?(result.text)
+            try await inserter.insert(result.text)
+        } catch TextInserter.InsertError.notTrusted {
+            onPermissionProblem?()
         } catch TranscriberError.audioTooShort {
             // A tap of the hotkey; nothing to do.
         } catch TranscriberError.modelNotDownloaded {

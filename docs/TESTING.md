@@ -50,3 +50,21 @@ Security → Accessibility to simulate a clean machine).
 - [ ] Second dictation after the first is noticeably faster (model stays
       loaded); key-release → clipboard under ~1.5s for a 10s utterance.
 - [ ] Switch the active model to Tiny and dictate again — still works.
+
+## M4 — insertion into the frontmost app
+
+PRD test matrix: TextEdit, Safari, Slack, a terminal.
+
+- [ ] Copy something distinctive first (e.g. "SENTINEL"). For each of
+      TextEdit, Safari (a web form), Slack message box, Terminal prompt:
+      focus a text field, hold right ⌘, speak, release — the transcript
+      appears at the cursor in that app.
+- [ ] After insertion, press ⌘V manually: "SENTINEL" pastes — the previous
+      clipboard was restored.
+- [ ] Copy an image in Preview, dictate into TextEdit, then ⌘V into
+      Preview/TextEdit — the image clipboard survived the round-trip.
+- [ ] Dictating with Accessibility revoked (remove Murmur in System
+      Settings → Accessibility while it runs) opens the permissions window
+      instead of failing silently.
+- [ ] Held-down right ⌘ does not interfere with the synthetic ⌘V (no "V"
+      character or other shortcut firing in the target app).
