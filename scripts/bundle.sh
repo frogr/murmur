@@ -13,7 +13,10 @@ if [ -z "${SWIFTPM_CUSTOM_LIBS_DIR:-}" ]; then
 fi
 SWIFT_FLAGS=()
 VFS="$("$ROOT/scripts/clt-fix.sh" vfsoverlay)"
-[ -n "$VFS" ] && SWIFT_FLAGS=(-Xswiftc -vfsoverlay -Xswiftc "$VFS")
+[ -n "$VFS" ] && SWIFT_FLAGS=(
+    -Xswiftc -vfsoverlay -Xswiftc "$VFS"
+    -Xbuild-tools-swiftc -vfsoverlay -Xbuild-tools-swiftc "$VFS"
+)
 swift build --package-path "$APP_PKG" -c "$CONFIG" "${SWIFT_FLAGS[@]}"
 BIN_PATH="$(swift build --package-path "$APP_PKG" -c "$CONFIG" --show-bin-path)"
 BUNDLE="$ROOT/build/Murmur.app"

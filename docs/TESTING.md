@@ -33,3 +33,20 @@ Security → Accessibility to simulate a clean machine).
 - [ ] With mic permission denied (`tccutil reset Microphone com.murmur.mac`,
       then deny): holding right ⌘ does not crash; the permissions window
       opens showing the denied state with an actionable button.
+
+## M3 — WhisperKit transcription + model management
+
+- [ ] Settings… → Transcription model lists four variants with sizes;
+      none downloaded on a fresh machine.
+- [ ] Dictating without a downloaded model shows an actionable alert
+      pointing at Settings (not a silent failure).
+- [ ] Download "Base (English)": progress bar advances to 100%, row flips
+      to **Use**/**Active**. Download survives the Settings window being
+      closed and reopened.
+- [ ] Hold right ⌘, say "this is a murmur transcription test", release:
+      pill switches to "Transcribing…", then (temporarily, until M4) the
+      transcript lands on the clipboard — ⌘V it somewhere and check the
+      words.
+- [ ] Second dictation after the first is noticeably faster (model stays
+      loaded); key-release → clipboard under ~1.5s for a 10s utterance.
+- [ ] Switch the active model to Tiny and dictate again — still works.

@@ -3,24 +3,35 @@ import CaptureKit
 import KeyboardShortcuts
 import MurmurCore
 import SwiftUI
+import TranscribeKit
 
 @MainActor
 final class SettingsWindowController {
     private var window: NSWindow?
+    private var modelsModel: ModelsModel?
+
+    /// Injected by the app delegate so model downloads share the dictation
+    /// pipeline's transcriber.
+    var transcriber: WhisperKitTranscriber?
 
     func show() {
         if window == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 480, height: 220),
+                contentRect: NSRect(x: 0, y: 0, width: 520, height: 480),
                 styleMask: [.titled, .closable],
                 backing: .buffered,
                 defer: false
             )
             window.title = "Murmur Settings"
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: GeneralSettingsView())
+            let models = ModelsModel(transcriber: transcriber ?? WhisperKitTranscriber())
+            modelsModel = models
+            window.contentView = NSHostingView(
+                rootView: GeneralSettingsView(models: models)
+            )
             self.window = window
         }
+        modelsModel?.refresh()
         window?.center()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -28,6 +39,7 @@ final class SettingsWindowController {
 }
 
 struct GeneralSettingsView: View {
+    @ObservedObject var models: ModelsModel
     @State private var devices: [AudioInputDevice] = []
     @State private var selectedUID: String = SettingsStore.shared.get(.preferredInputDeviceUID)
 
@@ -54,9 +66,10 @@ struct GeneralSettingsView: View {
                     SettingsStore.shared.set(.preferredInputDeviceUID, to: newValue)
                 }
             }
+            ModelsSettingsSection(model: models)
         }
         .formStyle(.grouped)
-        .frame(width: 480)
+        .frame(width: 520, height: 480)
         .onAppear {
             devices = AudioDeviceManager.inputDevices()
         }

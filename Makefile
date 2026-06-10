@@ -1,6 +1,6 @@
 # Murmur build entry points. Requires only Swift Command Line Tools (no Xcode).
 
-PACKAGES := Packages/MurmurCore Packages/CaptureKit
+PACKAGES := Packages/MurmurCore Packages/CaptureKit Packages/TranscribeKit
 APP_PKG  := Apps/MurmurMac
 
 # Work around broken CLT SwiftPM installs (see scripts/clt-fix.sh). Both are
@@ -11,7 +11,10 @@ export SWIFTPM_CUSTOM_LIBS_DIR := $(SWIFTPM_FIX)
 endif
 CLT_VFS := $(shell ./scripts/clt-fix.sh vfsoverlay)
 ifneq ($(CLT_VFS),)
-SWIFT_FLAGS := -Xswiftc -vfsoverlay -Xswiftc $(CLT_VFS)
+# -Xswiftc covers target compiles; -Xbuild-tools-swiftc covers manifest and
+# plugin compiles (dependency manifests import Foundation too).
+SWIFT_FLAGS := -Xswiftc -vfsoverlay -Xswiftc $(CLT_VFS) \
+	-Xbuild-tools-swiftc -vfsoverlay -Xbuild-tools-swiftc $(CLT_VFS)
 endif
 
 .PHONY: build debug test run clean

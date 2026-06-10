@@ -2,6 +2,16 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-10 — Batch transcription first; streaming deferred
+
+The PRD's M3 says "streaming if supported". WhisperKit supports streaming
+(`AudioStreamTranscriber`), but it owns its own audio pipeline, which
+conflicts with CaptureKit's capture → would need a custom audio source.
+Hold-to-talk utterances are short (seconds), so batch transcription at
+key-release meets the <1.5s latency bar without partial results. Streaming
+can be added later behind the same `Transcriber` protocol; not part of any
+GATE criterion.
+
 ## 2026-06-10 — KeyboardShortcuts vendored; right ⌘ handled natively
 
 Two related deviations around the hotkey:
