@@ -1,0 +1,57 @@
+# Decisions & deviations
+
+Deviations from the PRD, with rationale. Newest first.
+
+## 2026-06-10 — Swift Testing instead of XCTest
+
+Command Line Tools do not ship `XCTest.framework` (it comes with full Xcode),
+but they do ship Swift Testing (`Testing.framework`). All unit tests use
+`import Testing` / `@Test` / `#expect`. They still run via plain
+`swift test`, so the CLI-testability requirement is unchanged.
+
+## 2026-06-10 — CLT repair shim (`scripts/clt-fix.sh`)
+
+This machine's Command Line Tools 16.3 install is internally inconsistent —
+an earlier CLT upgrade left stale files behind. Two independent breakages:
+
+1. `PackageDescription.swiftmodule/*.private.swiftinterface` files date from
+   Swift 5.10 (CLT 15.x, where `SwiftVersion` was a nominal enum) while the
+   public interfaces and `libPackageDescription.dylib` are Swift 6.1. The
+   compiler prefers the private interface, so *every* SwiftPM manifest fails
+   to link with `Undefined symbols ... swiftLanguageVersions:
+   [SwiftVersion]?`. Worked around by a user-space copy of the SwiftPM lib
+   dir (stale private interfaces removed) exported as
+   `SWIFTPM_CUSTOM_LIBS_DIR`.
+
+2. `usr/include/swift/module.modulemap` (Aug 2023, orphaned — pkgutil shows
+   no owning package) coexists with the current `bridging.modulemap`; both
+   define `module SwiftBridging`, so every clang module build fails
+   ("redefinition of module 'SwiftBridging'", surfaced misleadingly as
+   "failed to build module 'Foundation'; this SDK is not supported by the
+   compiler"). Worked around with a compiler VFS overlay that hides the
+   stale file, passed as `-Xswiftc -vfsoverlay <yaml>`.
+
+The system files are root-owned, so fixing them in place needs admin. Both
+workarounds are generated on demand by `scripts/clt-fix.sh` into
+`~/.swiftpm-clt-fix/` and applied automatically by the Makefile and
+`scripts/bundle.sh`. The script detects each symptom and prints nothing on
+healthy machines, so the repo builds cleanly elsewhere with no flags.
+
+Permanent fix for this machine (optional, needs admin):
+`sudo rm -rf /Library/Developer/CommandLineTools && xcode-select --install`.
+
+## 2026-06-10 — SwiftPM + bundle script instead of XcodeGen/xcodebuild
+
+The PRD says "Builds headlessly via xcodebuild/XcodeGen". This machine has
+only the Command Line Tools — no Xcode installation — so `xcodebuild` is
+unavailable. Instead:
+
+- Every package and the app build with plain SwiftPM (`swift build` /
+  `swift test`).
+- `make build` assembles `build/Murmur.app` via `scripts/bundle.sh` (copies
+  the SwiftPM binary + `Apps/MurmurMac/Info.plist` into a bundle and ad-hoc
+  codesigns it).
+
+This keeps the monorepo/packages architecture intact and still produces a
+runnable `.app` from a clean clone with one command. If Xcode is installed
+later, an XcodeGen project can be added without restructuring.
