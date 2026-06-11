@@ -329,7 +329,10 @@ final class HUDController {
         let fitting = host.fittingSize
         let width: CGFloat
         switch model.phase {
-        case .result: width = max(360, fitting.width)
+        // Same width as the live bubble so the recap appears exactly where
+        // the recording UI just was (edge clamping is width-dependent —
+        // a different width shifted it sideways near screen edges).
+        case .result: width = 400
         // Fixed zone sized for the grown pill; the pill scales smoothly within
         // it (so growth is in-place, not a panel resize).
         case .idle: width = 190
@@ -489,24 +492,49 @@ struct NotchView: View {
             .shadow(color: MurmurTheme.accent.opacity(0.16), radius: 15, y: 4)
     }
 
+    @State private var justCopied = false
+
+    /// Compact recap, CleanShot-style: same width and anchor as the live
+    /// bubble (so it never appears somewhere else), click the text to copy,
+    /// swipe up or ✕ to dismiss.
     private var result: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(MurmurTheme.brandGradient)
-                    .frame(width: 7, height: 7)
-                Text("Murmur")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            // Click the transcript itself to copy — the primary gesture.
+            Button {
+                model.onCopy?()
+                withAnimation(.easeOut(duration: 0.15)) { justCopied = true }
+                Task {
+                    try? await Task.sleep(for: .seconds(1.4))
+                    withAnimation { justCopied = false }
+                }
+            } label: {
+                Text(model.aiText ?? model.transcript)
+                    .font(.system(.callout, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(3)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Click to copy")
+
+            HStack(spacing: 8) {
+                Label(
+                    justCopied ? "Copied" : "Click text to copy",
+                    systemImage: justCopied ? "checkmark.circle.fill" : "doc.on.doc"
+                )
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(justCopied ? AnyShapeStyle(.green) : AnyShapeStyle(.tertiary))
+                .contentTransition(.symbolEffect(.replace))
                 Spacer()
                 if model.aiText != nil {
-                    Label("AI ready", systemImage: "sparkles")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(MurmurTheme.accent)
-                } else {
-                    Label("Copied", systemImage: "checkmark.circle.fill")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.green)
+                    NotchActionButton(icon: "sparkles", title: "Use AI", prominent: true) {
+                        model.onUseAI?()
+                    }
+                }
+                NotchActionButton(icon: "text.cursor", title: "Insert") {
+                    model.onInsert?()
                 }
                 Button {
                     model.onDismiss?()
@@ -514,44 +542,17 @@ struct NotchView: View {
                     Image(systemName: "xmark")
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(.secondary)
-                        .padding(4)
-                        .contentShape(Rectangle())
+                        .padding(5)
+                        .background(Circle().fill(.primary.opacity(0.07)))
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .help("Dismiss")
-            }
-
-            Text(model.aiText ?? model.transcript)
-                .font(.system(.body, design: .rounded))
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .lineLimit(6)
-
-            HStack(spacing: 8) {
-                NotchActionButton(icon: "doc.on.doc", title: "Copy") {
-                    model.onCopy?()
-                }
-                NotchActionButton(icon: "text.cursor", title: "Insert") {
-                    model.onInsert?()
-                }
-                Spacer()
-                if model.aiText != nil {
-                    NotchActionButton(icon: "sparkles", title: "Use AI", prominent: true) {
-                        model.onUseAI?()
-                    }
-                }
+                .help("Dismiss (or swipe up)")
             }
         }
-        .padding(16)
-        .frame(width: 380, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(MurmurTheme.accent.opacity(0.25), lineWidth: 0.75)
-        )
-        .shadow(color: MurmurTheme.accent.opacity(0.18), radius: 18, y: 6)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(activeSurface)
         .offset(y: dragOffset)
         .gesture(
             DragGesture(minimumDistance: 12)

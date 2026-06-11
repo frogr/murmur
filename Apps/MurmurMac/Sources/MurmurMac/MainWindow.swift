@@ -35,7 +35,10 @@ final class MainWindowController {
                 defer: false
             )
             window.title = "Murmur"
-            window.titlebarAppearsTransparent = false
+            // Custom chrome: the content (branded sidebar + washes) IS the
+            // window — no stock titlebar band.
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
             window.isReleasedWhenClosed = false
             window.setFrameAutosaveName("MurmurMainWindow")
             let asr = transcriber ?? WhisperKitTranscriber()
@@ -129,6 +132,7 @@ struct MainView: View {
                 }
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
+                onDeviceBadge
             }
             .background(
                 LinearGradient(
@@ -163,8 +167,30 @@ struct MainView: View {
             Spacer()
         }
         .padding(.horizontal, 14)
-        .padding(.top, 16)
+        // Clears the (transparent) titlebar's traffic lights.
+        .padding(.top, 38)
         .padding(.bottom, 10)
+    }
+
+    /// Sidebar footer: the promise that defines the product.
+    private var onDeviceBadge: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "lock.shield.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(MurmurTheme.accent)
+            Text("100% on-device")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            Capsule().fill(MurmurTheme.accent.opacity(0.10))
+        )
+        .overlay(
+            Capsule().strokeBorder(MurmurTheme.accent.opacity(0.25), lineWidth: 0.75)
+        )
+        .padding(.bottom, 14)
     }
 
     @ViewBuilder
@@ -289,6 +315,10 @@ struct HistoryView: View {
                             onCopy: {
                                 model.copy(item)
                                 copiedID = item.id
+                                Task {
+                                    try? await Task.sleep(for: .seconds(1.4))
+                                    if copiedID == item.id { copiedID = nil }
+                                }
                             },
                             onPin: { model.togglePin(item) },
                             onDelete: { model.delete(item) }
@@ -326,35 +356,47 @@ private struct HistoryRow: View {
 
     private var isDictation: Bool { item.sourceBundleID == murmurBundleID }
 
+    @State private var hovering = false
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: isDictation ? "waveform" : "doc.on.clipboard")
                 .foregroundStyle(isDictation ? AnyShapeStyle(MurmurTheme.accent) : AnyShapeStyle(.secondary))
                 .frame(width: 18)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.textContent ?? "(non-text item)")
-                    .lineLimit(3)
-                    .textSelection(.enabled)
-                HStack(spacing: 8) {
-                    if item.isPinned {
-                        Image(systemName: "pin.fill").foregroundStyle(.orange)
+            // The row itself is the copy gesture — click anywhere on the
+            // content to copy, no need to aim for the small button.
+            Button(action: onCopy) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.textContent ?? "(non-text item)")
+                        .lineLimit(3)
+                    HStack(spacing: 8) {
+                        if item.isPinned {
+                            Image(systemName: "pin.fill").foregroundStyle(.orange)
+                        }
+                        Text(isDictation ? "Dictation" : "Copied")
+                        Text("·")
+                        Text("\(wordCount(item.textContent)) words")
+                        Text("·")
+                        Text(item.createdAt, format: .relative(presentation: .named))
+                        if justCopied {
+                            Label("Copied", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .transition(.opacity)
+                        } else if hovering {
+                            Text("Click to copy")
+                                .foregroundStyle(.tertiary)
+                                .transition(.opacity)
+                        }
                     }
-                    Text(isDictation ? "Dictation" : "Copied")
-                    Text("·")
-                    Text("\(wordCount(item.textContent)) words")
-                    Text("·")
-                    Text(item.createdAt, format: .relative(presentation: .named))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help("Click to copy")
             Spacer()
             HStack(spacing: 2) {
-                Button(action: onCopy) {
-                    Image(systemName: justCopied ? "checkmark" : "doc.on.doc")
-                        .foregroundStyle(justCopied ? .green : .secondary)
-                }
-                .help("Copy")
                 Button(action: onPin) {
                     Image(systemName: item.isPinned ? "pin.slash" : "pin")
                 }
@@ -368,6 +410,9 @@ private struct HistoryRow: View {
             .foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
+        .onHover { hovering = $0 }
+        .animation(.easeInOut(duration: 0.12), value: hovering)
+        .animation(.easeInOut(duration: 0.12), value: justCopied)
     }
 }
 

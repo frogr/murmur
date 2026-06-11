@@ -24,20 +24,33 @@ enum MurmurTheme {
     )
 }
 
-/// A subtle branded backdrop: the system base with two soft brand-tinted
-/// corner glows, so the app reads as a designed surface rather than flat
+/// A branded backdrop: the system base under layered brand-tinted glows and a
+/// faint diagonal wash, so the app reads as a designed surface rather than
 /// stock dark mode. Adapts to light/dark automatically.
 struct MurmurBackground: View {
     var body: some View {
         ZStack {
             Rectangle().fill(.background)
+            LinearGradient(
+                colors: [
+                    MurmurTheme.accent.opacity(0.05),
+                    .clear,
+                    MurmurTheme.accent2.opacity(0.04)
+                ],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
             RadialGradient(
-                colors: [MurmurTheme.accent.opacity(0.13), .clear],
+                colors: [MurmurTheme.accent.opacity(0.16), .clear],
                 center: UnitPoint(x: 0.92, y: -0.05),
                 startRadius: 0, endRadius: 640
             )
             RadialGradient(
-                colors: [MurmurTheme.accent2.opacity(0.10), .clear],
+                colors: [MurmurTheme.accent3.opacity(0.07), .clear],
+                center: UnitPoint(x: 0.55, y: 0.35),
+                startRadius: 0, endRadius: 720
+            )
+            RadialGradient(
+                colors: [MurmurTheme.accent2.opacity(0.12), .clear],
                 center: UnitPoint(x: 0.0, y: 1.05),
                 startRadius: 0, endRadius: 560
             )
@@ -48,7 +61,9 @@ struct MurmurBackground: View {
 
 // MARK: - Reusable surfaces
 
-/// A soft, rounded card surface used throughout the app.
+/// A soft, rounded card surface used throughout the app — a faint brand wash
+/// over the base fill, a hairline, and a gentle lift so panes read as layered
+/// surfaces instead of flat boxes.
 struct MurmurCard<Content: View>: View {
     var padding: CGFloat = 16
     @ViewBuilder var content: Content
@@ -60,10 +75,15 @@ struct MurmurCard<Content: View>: View {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(.background.secondary)
             )
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(MurmurTheme.subtleBrandGradient.opacity(0.35))
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(.white.opacity(0.06), lineWidth: 0.5)
+                    .strokeBorder(MurmurTheme.accent.opacity(0.10), lineWidth: 0.75)
             )
+            .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
     }
 }
 
