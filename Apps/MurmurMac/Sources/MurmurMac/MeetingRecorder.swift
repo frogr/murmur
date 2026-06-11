@@ -4,10 +4,16 @@ import MurmurCore
 import RefineKit
 import TranscribeKit
 
-/// Drives long-form "meeting" recording: captures continuously, transcribes
-/// incrementally so a live transcript grows on screen, and on stop produces an
-/// AI summary + action items. Reuses the shared transcriber and LLM engine so
-/// no extra models load.
+/// Drives long-form "meeting" recording.
+///
+/// The two audio channels are NEVER mixed: the mic is transcribed as "Me" and
+/// the system audio (Zoom, Meet, browser) as "Them". Mixing them — the old
+/// design — turned overlapping speech into garbage and destroyed speaker
+/// identity. Each channel is consumed in chunks cut at natural pauses, the mic
+/// chunk is echo-cancelled against the system stream (so remote voices coming
+/// out of the speakers aren't attributed to "Me"), and the per-channel
+/// timestamped segments are interleaved into speaker turns. On stop, an
+/// on-device LLM writes a summary + action items citing [m:ss] moments.
 @MainActor
 final class MeetingRecorder: ObservableObject {
     enum State: Equatable {
@@ -18,7 +24,8 @@ final class MeetingRecorder: ObservableObject {
     }
 
     @Published private(set) var state: State = .idle
-    @Published private(set) var liveTranscript = ""
+    /// Interleaved speaker turns, growing live while recording.
+    @Published private(set) var liveTurns: [SpeakerTurn] = []
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var level: Float = 0
     @Published var errorMessage: String?
@@ -36,10 +43,19 @@ final class MeetingRecorder: ObservableObject {
     private let store: MeetingStore
     private let log = Log.logger(category: "Meetings")
 
-    /// How much new audio (seconds) to accumulate before each live pass.
+    /// How often to run a live transcription pass.
     private static let liveChunkSeconds: Double = 10
+    /// Don't transcribe a live chunk below this much audio.
+    private static let minLiveChunkSeconds: Double = 8
+    private static let sampleRate = AudioCapture.targetSampleRate
 
-    private var cursor = 0
+    /// Raw per-channel events; `liveTurns` is their interleaved view.
+    private var events: [SpeakerTurn] = []
+    private var micCursor = 0
+    private var sysCursor = 0
+    /// Mic sample count at the moment system capture began — maps the system
+    /// stream onto the mic's timeline (and into echo-cancel alignment range).
+    private var sysStartOffset = 0
     private var startedAt = Date()
     private var tickTimer: Timer?
     private var elapsedTimer: Timer?
@@ -63,8 +79,11 @@ final class MeetingRecorder: ObservableObject {
             errorMessage = "Microphone access is needed to record. Grant it in Settings → Permissions."
             return
         }
-        liveTranscript = ""
-        cursor = 0
+        events = []
+        liveTurns = []
+        micCursor = 0
+        sysCursor = 0
+        sysStartOffset = 0
         errorMessage = nil
         captureNote = nil
         systemActive = false
@@ -79,9 +98,8 @@ final class MeetingRecorder: ObservableObject {
         }
         startedAt = Date()
         state = .recording
-        // Also capture system audio (Zoom, Meet, browser video) so the whole
-        // conversation is transcribed — not just the mic. Falls back to mic
-        // only if Screen Recording isn't granted.
+        // Also capture system audio (Zoom, Meet, browser video) so the other
+        // side of the conversation is transcribed — as its own "Them" channel.
         startSystemCapture()
         // Make sure the ASR model is warm.
         Task.detached(priority: .utility) { [transcriber] in try? await transcriber.prepare() }
@@ -92,9 +110,8 @@ final class MeetingRecorder: ObservableObject {
     func stop() {
         guard state == .recording else { return }
         stopTimers()
-        let micSamples = capture.stop().samples
         state = .processing
-        Task { await finish(micSamples: micSamples) }
+        Task { await finish() }
     }
 
     /// Starts ScreenCaptureKit system-audio capture in the background; on
@@ -102,8 +119,8 @@ final class MeetingRecorder: ObservableObject {
     /// call/video audio.
     private func startSystemCapture() {
         if !ScreenRecordingPermission.isGranted {
-            // Trigger the system prompt now so it's granted for next time.
-            _ = ScreenRecordingPermission.request()
+            // Register + prompt now so it's granted for next time.
+            Task { await ScreenRecordingPermission.registerAndRequest() }
         }
         systemCapture.levelHandler = { [weak self] level in
             Task { @MainActor in self?.level = max(self?.level ?? 0, level) }
@@ -112,35 +129,18 @@ final class MeetingRecorder: ObservableObject {
             guard let self else { return }
             do {
                 try await self.systemCapture.start()
+                // Aligns the system stream's index 0 onto the mic timeline.
+                self.sysStartOffset = self.capture.sampleCount
                 self.systemActive = true
-                self.captureNote = "Capturing your mic + system audio (calls, video)."
+                self.captureNote = "Capturing your mic (Me) + system audio (Them)."
             } catch CaptureError.screenRecordingDenied {
                 self.systemActive = false
-                self.captureNote = "Mic only. Enable Screen Recording in System Settings to also transcribe call/video audio."
+                self.captureNote = "Mic only. Enable Screen Recording in System Settings to capture and label the other side of calls."
             } catch {
                 self.systemActive = false
                 self.captureNote = "Mic only — system audio unavailable (\(error.localizedDescription))."
             }
         }
-    }
-
-    /// Mixes mic and system samples to the longer length, clamping to avoid
-    /// clipping. Either array may be empty.
-    static func mix(_ a: [Float], _ b: [Float]) -> [Float] {
-        if a.isEmpty { return b }
-        if b.isEmpty { return a }
-        let n = max(a.count, b.count)
-        var out = [Float](repeating: 0, count: n)
-        for i in 0..<a.count { out[i] += a[i] }
-        for i in 0..<b.count { out[i] += b[i] }
-        for i in 0..<n { out[i] = max(-1, min(1, out[i])) }
-        return out
-    }
-
-    private func combinedSnapshot() -> [Float] {
-        let mic = capture.snapshotSamples()
-        guard systemActive else { return mic }
-        return Self.mix(mic, systemCapture.snapshotSamples())
     }
 
     // MARK: - Live transcription
@@ -153,7 +153,7 @@ final class MeetingRecorder: ObservableObject {
             }
         }
         tickTimer = Timer.scheduledTimer(withTimeInterval: Self.liveChunkSeconds, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.transcribeNew() }
+            Task { @MainActor in await self?.livePass() }
         }
     }
 
@@ -162,25 +162,92 @@ final class MeetingRecorder: ObservableObject {
         tickTimer?.invalidate(); tickTimer = nil
     }
 
-    /// Transcribes audio captured since the last cursor, appending to the live
-    /// transcript. Skips if a pass is already running or too little is new.
-    private func transcribeNew() async {
+    /// One live pass: consume new audio from each channel independently.
+    /// Skipped if the previous pass is still running.
+    private func livePass() async {
         guard !transcribing else { return }
         transcribing = true
         defer { transcribing = false }
+        await consumeMic(final: false)
+        await consumeSystem(final: false)
+        liveTurns = SpeakerTurn.interleave(events)
+    }
 
-        let all = combinedSnapshot()
-        let newCount = all.count - cursor
-        let minSamples = Int(AudioCapture.targetSampleRate * 8)
-        guard newCount >= minSamples else { return }
+    /// Transcribes new mic audio as "Me". The chunk is cut at a natural pause
+    /// (never mid-word), and echo-cancelled against the system stream so
+    /// whatever the speakers were playing isn't attributed to the user.
+    private func consumeMic(final: Bool) async {
+        let sr = Self.sampleRate
+        var chunk = capture.snapshotSamples(from: micCursor)
+        let minSamples = Int(sr * (final ? 0.5 : Self.minLiveChunkSeconds))
+        guard chunk.count >= minSamples else { return }
+        if !final {
+            let cut = VoiceActivityGate.quietestCut(in: chunk, sampleRate: sr)
+            guard cut > Int(sr * 2) else { return }
+            chunk = Array(chunk[..<cut])
+        }
+        let chunkStart = micCursor
+        micCursor += chunk.count
 
-        let chunk = Array(all[cursor..<all.count])
+        if systemActive {
+            let refStart = max(0, chunkStart - sysStartOffset)
+            let reference = Array(systemCapture.snapshotSamples(from: refStart).prefix(chunk.count))
+            if reference.count > Int(sr / 2) {
+                var params = EchoCanceller.Parameters()
+                // Start-time measurement error + SCK latency + acoustic path.
+                params.maxDelaySeconds = 1.2
+                chunk = EchoCanceller.cancel(
+                    mic: chunk, reference: reference, sampleRate: sr, parameters: params
+                )
+            }
+        }
+
+        guard VoiceActivityGate.containsVoice(chunk, sampleRate: sr) else { return }
+        let gated = VoiceActivityGate.gate(chunk, sampleRate: sr)
+        await appendSegments(
+            of: gated, speaker: "Me", baseTime: TimeInterval(chunkStart) / sr
+        )
+    }
+
+    /// Transcribes new system audio as "Them" on the mic's timeline.
+    private func consumeSystem(final: Bool) async {
+        guard systemActive else { return }
+        let sr = Self.sampleRate
+        var chunk = systemCapture.snapshotSamples(from: sysCursor)
+        let minSamples = Int(sr * (final ? 0.5 : Self.minLiveChunkSeconds))
+        guard chunk.count >= minSamples else { return }
+        if !final {
+            let cut = VoiceActivityGate.quietestCut(in: chunk, sampleRate: sr)
+            guard cut > Int(sr * 2) else { return }
+            chunk = Array(chunk[..<cut])
+        }
+        let chunkStart = sysCursor
+        sysCursor += chunk.count
+
+        // Skip silent stretches outright — transcribing silence is how
+        // hallucinated filler ends up in transcripts.
+        guard VoiceActivityGate.containsVoice(chunk, sampleRate: sr) else { return }
+        await appendSegments(
+            of: chunk, speaker: "Them",
+            baseTime: TimeInterval(sysStartOffset + chunkStart) / sr
+        )
+    }
+
+    private func appendSegments(
+        of samples: [Float], speaker: String, baseTime: TimeInterval
+    ) async {
         do {
-            let result = try await transcriber.transcribe(
-                samples: chunk, sampleRate: AudioCapture.targetSampleRate
+            let segments = try await transcriber.transcribeSegments(
+                samples: samples, sampleRate: Self.sampleRate
             )
-            append(result.text)
-            cursor = all.count
+            for segment in segments {
+                events.append(SpeakerTurn(
+                    speaker: speaker,
+                    start: baseTime + segment.start,
+                    end: baseTime + segment.end,
+                    text: segment.text
+                ))
+            }
         } catch TranscriberError.audioTooShort {
             // Wait for more audio.
         } catch TranscriberError.modelNotDownloaded {
@@ -190,41 +257,40 @@ final class MeetingRecorder: ObservableObject {
         }
     }
 
-    private func append(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        liveTranscript += (liveTranscript.isEmpty ? "" : " ") + trimmed
-    }
-
     // MARK: - Finish
 
-    private func finish(micSamples: [Float]) async {
-        let systemSamples = systemActive ? await systemCapture.stop() : []
-        systemActive = false
-        let full = Self.mix(micSamples, systemSamples)
-
-        // Transcribe whatever audio came after the last live pass.
-        if full.count > cursor {
-            let tail = Array(full[cursor...])
-            if tail.count > Int(AudioCapture.targetSampleRate * 0.5),
-               let result = try? await transcriber.transcribe(
-                   samples: tail, sampleRate: AudioCapture.targetSampleRate
-               ) {
-                append(result.text)
-            }
+    private func finish() async {
+        // Let an in-flight live pass drain before consuming the tails.
+        while transcribing {
+            try? await Task.sleep(for: .milliseconds(60))
         }
+        transcribing = true
+        defer { transcribing = false }
+
+        _ = capture.stop()
+        if systemActive {
+            _ = await systemCapture.stop()
+        }
+        await consumeMic(final: true)
+        await consumeSystem(final: true)
+        systemActive = false
+
+        let turns = SpeakerTurn.interleave(events)
+        liveTurns = turns
+        let transcript = SpeakerTurn.renderTranscript(turns)
 
         var meeting = Meeting(
             title: Self.defaultTitle(for: startedAt),
             startedAt: startedAt,
             duration: Date().timeIntervalSince(startedAt),
-            transcript: liveTranscript
+            transcript: transcript,
+            turns: turns
         )
 
         // Summarize on-device if an LLM is available and there's content.
-        if !liveTranscript.isEmpty, let engine = await engineProvider(),
+        if !turns.isEmpty, let engine = await engineProvider(),
            await engine.isAvailable {
-            if let result = await summarize(liveTranscript, engine: engine) {
+            if let result = await summarize(transcript: transcript, engine: engine) {
                 meeting.summary = result.summary
                 meeting.actionItems = result.actionItems
             }
@@ -234,23 +300,83 @@ final class MeetingRecorder: ObservableObject {
         state = .idle
         elapsed = 0
         onSaved?(meeting)
-        log.info("meeting saved: \(meeting.wordCount, privacy: .public) words")
+        log.info("meeting saved: \(meeting.wordCount, privacy: .public) words, \(turns.count, privacy: .public) turns")
     }
 
+    // MARK: - Summary
+
+    /// Word budget per LLM call, conservative for a ~4k-token local context.
+    private static let summaryWordBudget = 1100
+
     private func summarize(
-        _ transcript: String, engine: any LLMEngine
+        transcript: String, engine: any LLMEngine
+    ) async -> (summary: String, actionItems: [String])? {
+        let blocks = Self.splitTranscript(transcript, wordBudget: Self.summaryWordBudget)
+        if blocks.count <= 1 {
+            return await summarizeFinal(transcript, engine: engine)
+        }
+        // Map-reduce: condense each block into cited notes, then summarize the
+        // notes — keeps any meeting length within the local model's context.
+        var notes: [String] = []
+        for block in blocks {
+            if let condensed = await condense(block, engine: engine) {
+                notes.append(condensed)
+            }
+        }
+        guard !notes.isEmpty else { return nil }
+        return await summarizeFinal(notes.joined(separator: "\n"), engine: engine)
+    }
+
+    private func condense(_ block: String, engine: any LLMEngine) async -> String? {
+        let system = """
+        You condense one portion of a meeting transcript. Lines look like \
+        "[m:ss] Speaker: text" — "Me" is the user, "Them" is the other \
+        participants. Write 3–6 terse notes, one per line starting with "- ", \
+        covering the topics, decisions, and tasks in this portion. Keep the \
+        [m:ss] timestamp of the supporting line on each note. No preamble.
+        """
+        return try? await engine.complete(system: system, user: block)
+    }
+
+    private func summarizeFinal(
+        _ content: String, engine: any LLMEngine
     ) async -> (summary: String, actionItems: [String])? {
         let system = """
-        You summarize meeting transcripts. Reply with a concise 2–4 sentence \
-        summary of what was discussed and decided. Then, on a new line, write \
-        exactly "ACTION ITEMS:" followed by one bullet per line starting with \
-        "- ". If there are no action items, write "- none". Do not add anything \
-        else.
+        You write meeting notes. The input lines carry [m:ss] timestamps; \
+        "Me" is the user, "Them" is the other participants. Reply with a \
+        concise summary (2–5 sentences) of what was discussed and decided, \
+        citing the supporting moment inline like [12:34] after each claim. \
+        Then, on a new line, write exactly "ACTION ITEMS:" followed by one \
+        bullet per line starting with "- " — each a concrete next step with \
+        who owns it and its [m:ss] citation. If there are none, write \
+        "- none". Do not add anything else.
         """
-        guard let response = try? await engine.complete(system: system, user: transcript) else {
+        guard let response = try? await engine.complete(system: system, user: content) else {
             return nil
         }
         return Self.parseSummary(response)
+    }
+
+    /// Splits a transcript into line-aligned blocks of at most `wordBudget`
+    /// words (a single overlong line still becomes its own block).
+    static func splitTranscript(_ transcript: String, wordBudget: Int) -> [String] {
+        var blocks: [String] = []
+        var current: [Substring] = []
+        var words = 0
+        for line in transcript.split(separator: "\n") {
+            let lineWords = line.split(whereSeparator: { $0.isWhitespace }).count
+            if words + lineWords > wordBudget, !current.isEmpty {
+                blocks.append(current.joined(separator: "\n"))
+                current = []
+                words = 0
+            }
+            current.append(line)
+            words += lineWords
+        }
+        if !current.isEmpty {
+            blocks.append(current.joined(separator: "\n"))
+        }
+        return blocks
     }
 
     /// Splits an LLM response into the summary text and the action-item list.

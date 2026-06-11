@@ -8,6 +8,21 @@ public struct TranscriptionResult: Sendable, Equatable {
     }
 }
 
+/// One decoded span of speech, with offsets in seconds relative to the start
+/// of the audio passed in. Produced by timestamp-aware transcription (meeting
+/// mode), where dictation only needs the flat text.
+public struct SpeechSegment: Sendable, Equatable {
+    public let start: TimeInterval
+    public let end: TimeInterval
+    public let text: String
+
+    public init(start: TimeInterval, end: TimeInterval, text: String) {
+        self.start = start
+        self.end = end
+        self.text = text
+    }
+}
+
 /// ASR engine abstraction. Implementations: WhisperKitTranscriber (macOS),
 /// AppleSpeechTranscriber (SFSpeechRecognizer, on-device — primary on iOS).
 public protocol Transcriber: Sendable {

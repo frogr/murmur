@@ -106,6 +106,11 @@ public final class AudioCapture: @unchecked Sendable {
         queue.sync { Array(samples.suffix(count)) }
     }
 
+    /// Number of samples captured so far (no copy).
+    public var sampleCount: Int {
+        queue.sync { samples.count }
+    }
+
     private func process(buffer: AVAudioPCMBuffer, target: AVAudioFormat) {
         levelHandler?(LevelMeter.normalizedLevel(rms: LevelMeter.rms(buffer: buffer)))
 

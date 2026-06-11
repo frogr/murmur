@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TranscribeKit
 
 /// The Meetings section: a list of recorded sessions on the left and a record
 /// control + detail on the right. Long-form capture with a live transcript and
@@ -140,14 +141,22 @@ private struct LiveRecordingView: View {
                         .font(.caption)
                         .foregroundStyle(note.hasPrefix("Capturing") ? .green : .orange)
                 }
-                if !recorder.liveTranscript.isEmpty {
-                    ScrollView {
-                        Text(recorder.liveTranscript)
-                            .font(.system(.callout, design: .rounded))
+                if !recorder.liveTurns.isEmpty {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(recorder.liveTurns.enumerated()), id: \.offset) { index, turn in
+                                    TurnLine(turn: turn)
+                                        .id(index)
+                                }
+                            }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
+                        }
+                        .frame(maxHeight: 160)
+                        .onChange(of: recorder.liveTurns.count) { _, count in
+                            withAnimation { proxy.scrollTo(count - 1, anchor: .bottom) }
+                        }
                     }
-                    .frame(maxHeight: 120)
                 } else if recorder.state == .recording {
                     Text("Listening… transcript appears every few seconds.")
                         .font(.callout)
@@ -160,6 +169,28 @@ private struct LiveRecordingView: View {
     private func timeString(_ t: TimeInterval) -> String {
         let s = Int(t)
         return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+/// One speaker turn: timestamp, who, and what they said.
+private struct TurnLine: View {
+    let turn: SpeakerTurn
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(SpeakerTurn.timestamp(turn.start))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .frame(width: 44, alignment: .trailing)
+            Text(turn.speaker)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(turn.speaker == "Me" ? AnyShapeStyle(MurmurTheme.accent) : AnyShapeStyle(.secondary))
+                .frame(width: 40, alignment: .leading)
+            Text(turn.text)
+                .font(.system(.callout, design: .rounded))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
@@ -228,10 +259,18 @@ private struct MeetingDetailView: View {
                 }
 
                 section(icon: "text.alignleft", title: "Transcript", tint: .secondary) {
-                    Text(meeting.transcript.isEmpty ? "(no transcript)" : meeting.transcript)
-                        .font(.callout)
-                        .foregroundStyle(meeting.transcript.isEmpty ? .secondary : .primary)
-                        .textSelection(.enabled)
+                    if let turns = meeting.turns, !turns.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(turns.enumerated()), id: \.offset) { _, turn in
+                                TurnLine(turn: turn)
+                            }
+                        }
+                    } else {
+                        Text(meeting.transcript.isEmpty ? "(no transcript)" : meeting.transcript)
+                            .font(.callout)
+                            .foregroundStyle(meeting.transcript.isEmpty ? .secondary : .primary)
+                            .textSelection(.enabled)
+                    }
                 }
 
                 HStack {

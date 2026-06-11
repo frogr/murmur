@@ -112,5 +112,46 @@ public actor WhisperKitTranscriber: Transcriber {
         let text = TranscriptSanitizer.clean(joined)
         return TranscriptionResult(text: text)
     }
+
+    /// Like `transcribe`, but keeps per-segment timestamps (seconds, relative
+    /// to the start of `samples`). Meeting mode uses this to interleave
+    /// speakers and cite moments; dictation sticks to the flat text.
+    public func transcribeSegments(
+        samples: [Float], sampleRate: Double
+    ) async throws -> [SpeechSegment] {
+        guard samples.count > Int(sampleRate / 4) else {
+            throw TranscriberError.audioTooShort
+        }
+        try await prepare()
+        guard let pipeline else { throw TranscriberError.modelNotDownloaded }
+
+        let options = DecodingOptions(
+            task: .transcribe,
+            language: "en",
+            temperature: 0,
+            usePrefillPrompt: true,
+            detectLanguage: false,
+            skipSpecialTokens: true,
+            withoutTimestamps: false
+        )
+        let results = try await pipeline.transcribe(
+            audioArray: samples, decodeOptions: options
+        )
+        var segments: [SpeechSegment] = []
+        for result in results {
+            for segment in result.segments {
+                let text = TranscriptSanitizer.clean(
+                    segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+                guard !text.isEmpty else { continue }
+                segments.append(SpeechSegment(
+                    start: TimeInterval(segment.start),
+                    end: TimeInterval(segment.end),
+                    text: text
+                ))
+            }
+        }
+        return segments
+    }
 }
 #endif

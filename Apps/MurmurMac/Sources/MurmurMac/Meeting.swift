@@ -1,5 +1,6 @@
 import Foundation
 import MurmurCore
+import TranscribeKit
 
 /// One recorded long-form session: the full transcript plus an optional
 /// AI-generated summary and action items.
@@ -11,6 +12,9 @@ struct Meeting: Identifiable, Codable, Equatable {
     var transcript: String
     var summary: String?
     var actionItems: [String]
+    /// Speaker-attributed turns (mic = "Me", system audio = "Them"). Nil for
+    /// meetings recorded before turns existed — `transcript` is the fallback.
+    var turns: [SpeakerTurn]?
 
     init(
         id: UUID = UUID(),
@@ -19,7 +23,8 @@ struct Meeting: Identifiable, Codable, Equatable {
         duration: TimeInterval = 0,
         transcript: String = "",
         summary: String? = nil,
-        actionItems: [String] = []
+        actionItems: [String] = [],
+        turns: [SpeakerTurn]? = nil
     ) {
         self.id = id
         self.title = title
@@ -28,6 +33,7 @@ struct Meeting: Identifiable, Codable, Equatable {
         self.transcript = transcript
         self.summary = summary
         self.actionItems = actionItems
+        self.turns = turns
     }
 
     var wordCount: Int {
