@@ -74,11 +74,17 @@ final class DictationController {
     /// Pause between rolling re-transcriptions of the preview window.
     private static let streamingIntervalMS: UInt64 = 850
     /// The preview re-transcribes at most this much trailing audio per pass;
-    /// older audio is frozen as committed preview text at a natural pause.
-    /// Keeps preview latency constant however long the recording runs.
+    /// once the window grows past this, the last transcribed tail is frozen
+    /// as committed text and the window restarts after it. Keeps preview
+    /// latency constant however long the recording runs.
     private static let previewWindowSeconds: Double = 12
     private var committedPreview = ""
     private var previewCursor = 0
+    /// The most recent tail transcription and the sample index it covered up
+    /// to — committing reuses it instead of re-decoding a long head slice
+    /// (which stalled the preview with decoder fallback storms).
+    private var lastTailText = ""
+    private var lastTailEnd = 0
 
     /// Fast watcher for voice activity + hands-free auto-stop. Deliberately a
     /// separate loop from the preview: a preview transcribe takes seconds on
@@ -233,38 +239,38 @@ final class DictationController {
     private func startPreview() {
         committedPreview = ""
         previewCursor = 0
+        lastTailText = ""
+        lastTailEnd = 0
         previewTask?.cancel()
         previewTask = Task { [weak self] in
             guard let self else { return }
             let sr = AudioCapture.targetSampleRate
             while !Task.isCancelled, self.state == .recording {
-                var window = self.capture.snapshotSamples(from: self.previewCursor)
+                // Window grown past the budget: freeze the last transcribed
+                // tail as committed text and restart the window right after
+                // the audio it covered. No extra decode — re-transcribing a
+                // long gated head caused decoder fallback storms that froze
+                // the preview.
+                if self.lastTailEnd - self.previewCursor >= Int(sr * Self.previewWindowSeconds),
+                   !self.lastTailText.isEmpty {
+                    self.committedPreview = Self.joinPreview(
+                        self.committedPreview, self.lastTailText
+                    )
+                    self.previewCursor = self.lastTailEnd
+                    self.lastTailText = ""
+                }
+                let window = self.capture.snapshotSamples(from: self.previewCursor)
                 if window.count >= Int(sr * Self.streamingMinSeconds) {
-                    // Window grown past the budget: freeze everything up to a
-                    // natural pause as committed text, so every pass transcribes
-                    // a bounded slice (constant latency at any recording length).
-                    if window.count >= Int(sr * Self.previewWindowSeconds) {
-                        let cut = VoiceActivityGate.quietestCut(in: window, sampleRate: sr)
-                        let head = Array(window[..<cut])
-                        if VoiceActivityGate.containsVoice(head, sampleRate: sr) {
-                            let gated = VoiceActivityGate.gate(head, sampleRate: sr)
-                            if let result = try? await self.previewTranscriber.transcribe(
-                                samples: gated, sampleRate: sr
-                            ), !result.text.isEmpty {
-                                self.committedPreview = Self.joinPreview(
-                                    self.committedPreview, result.text
-                                )
-                            }
-                        }
-                        self.previewCursor += cut
-                        window = Array(window[cut...])
-                    }
+                    // Transcribe the raw window — punching zeros into the
+                    // audio (gating) made Whisper hallucinate/repeat. Bleed-
+                    // only windows are skipped by the voice check instead.
                     if VoiceActivityGate.containsVoice(window, sampleRate: sr) {
-                        let gated = VoiceActivityGate.gate(window, sampleRate: sr)
                         let result = try? await self.previewTranscriber.transcribe(
-                            samples: gated, sampleRate: sr
+                            samples: window, sampleRate: sr
                         )
                         if let result, self.state == .recording {
+                            self.lastTailText = result.text
+                            self.lastTailEnd = self.previewCursor + window.count
                             self.hud.showPartial(
                                 Self.joinPreview(self.committedPreview, result.text)
                             )

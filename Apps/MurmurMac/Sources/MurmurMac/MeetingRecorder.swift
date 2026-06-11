@@ -38,6 +38,10 @@ final class MeetingRecorder: ObservableObject {
     private let capture = AudioCapture()
     private let systemCapture = SystemAudioCapture()
     private var systemActive = false
+    /// Persistent across chunks: the filter stays converged for the whole
+    /// meeting instead of re-learning the room every 10 s (re-convergence is
+    /// where echo leaked into "Me").
+    private var echoStream: EchoCancellerStream?
     private let transcriber: WhisperKitTranscriber
     private let engineProvider: () async -> (any LLMEngine)?
     private let store: MeetingStore
@@ -87,6 +91,11 @@ final class MeetingRecorder: ObservableObject {
         errorMessage = nil
         captureNote = nil
         systemActive = false
+        var echoParams = EchoCanceller.Parameters()
+        // Covers the deliberate alignment bias (0.5 s, see consumeMic) plus
+        // SCK start-measurement error and the acoustic path.
+        echoParams.maxDelaySeconds = 2.0
+        echoStream = EchoCancellerStream(parameters: echoParams)
         capture.levelHandler = { [weak self] level in
             Task { @MainActor in self?.level = max(self?.level ?? 0, level) }
         }
@@ -170,7 +179,7 @@ final class MeetingRecorder: ObservableObject {
         defer { transcribing = false }
         await consumeMic(final: false)
         await consumeSystem(final: false)
-        liveTurns = SpeakerTurn.interleave(events)
+        liveTurns = SpeakerTurn.interleave(SpeakerTurn.dropEchoDuplicates(events))
     }
 
     /// Transcribes new mic audio as "Me". The chunk is cut at a natural pause
@@ -189,21 +198,20 @@ final class MeetingRecorder: ObservableObject {
         let chunkStart = micCursor
         micCursor += chunk.count
 
-        if systemActive {
-            let refStart = max(0, chunkStart - sysStartOffset)
-            let reference = Array(systemCapture.snapshotSamples(from: refStart).prefix(chunk.count))
-            if reference.count > Int(sr / 2) {
-                var params = EchoCanceller.Parameters()
-                // Start-time measurement error + SCK latency + acoustic path.
-                params.maxDelaySeconds = 1.2
-                // Heavy DSP — keep it off the main actor so the UI never hitches.
-                let mic = chunk
-                chunk = await Task.detached(priority: .userInitiated) {
-                    EchoCanceller.cancel(
-                        mic: mic, reference: reference, sampleRate: sr, parameters: params
-                    )
-                }.value
-            }
+        if systemActive, let stream = echoStream {
+            // Bias the reference half a second early so the true delay is
+            // always positive (the sample-count alignment has error in both
+            // directions), and zero-pad where the system stream hasn't
+            // started yet — the stream needs contiguous, 1:1-aligned slices.
+            let bias = Int(sr * 0.5)
+            let want = chunkStart - sysStartOffset - bias
+            var reference = [Float](repeating: 0, count: max(0, -want))
+            reference += systemCapture.snapshotSamples(from: max(0, want))
+            // Heavy DSP — keep it off the main actor so the UI never hitches.
+            let mic = chunk
+            chunk = await Task.detached(priority: .userInitiated) {
+                stream.process(mic: mic, reference: reference, sampleRate: sr)
+            }.value
         }
 
         guard VoiceActivityGate.containsVoice(chunk, sampleRate: sr) else { return }
@@ -279,7 +287,7 @@ final class MeetingRecorder: ObservableObject {
         await consumeSystem(final: true)
         systemActive = false
 
-        let turns = SpeakerTurn.interleave(events)
+        let turns = SpeakerTurn.interleave(SpeakerTurn.dropEchoDuplicates(events))
         liveTurns = turns
         let transcript = SpeakerTurn.renderTranscript(turns)
 

@@ -56,4 +56,41 @@ public struct SpeakerTurn: Sendable, Equatable, Codable {
             .map { "[\(timestamp($0.start))] \($0.speaker): \($0.text)" }
             .joined(separator: "\n")
     }
+
+    /// Drops mic ("Me") events whose words are mostly contained in
+    /// time-overlapping system ("Them") events — residual speaker echo the
+    /// DSP couldn't fully cancel. The system channel is digitally clean, so
+    /// when both channels say the same thing at the same moment, the mic copy
+    /// is the echo. Matching is on word bigrams: echo shares long runs of
+    /// consecutive words, where genuine brief replies ("yeah, that's true")
+    /// share vocabulary but not runs.
+    public static func dropEchoDuplicates(
+        _ events: [SpeakerTurn],
+        micSpeaker: String = "Me", referenceSpeaker: String = "Them",
+        window: TimeInterval = 4, threshold: Double = 0.6
+    ) -> [SpeakerTurn] {
+        let references = events.filter { $0.speaker == referenceSpeaker }
+        guard !references.isEmpty else { return events }
+        return events.filter { event in
+            guard event.speaker == micSpeaker else { return true }
+            let mine = bigrams(of: event.text)
+            guard mine.count >= 2 else { return true } // too short to judge
+            var nearby = Set<String>()
+            for ref in references
+            where ref.start < event.end + window && ref.end > event.start - window {
+                nearby.formUnion(bigrams(of: ref.text))
+            }
+            guard !nearby.isEmpty else { return true }
+            let overlap = mine.filter { nearby.contains($0) }.count
+            return Double(overlap) / Double(mine.count) < threshold
+        }
+    }
+
+    private static func bigrams(of text: String) -> [String] {
+        let words = text.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        guard words.count >= 2 else { return [] }
+        return (0..<(words.count - 1)).map { words[$0] + " " + words[$0 + 1] }
+    }
 }

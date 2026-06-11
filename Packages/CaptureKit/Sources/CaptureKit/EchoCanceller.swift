@@ -72,20 +72,37 @@ public enum EchoCanceller {
     /// `reference[n - D]`, found by maximizing the normalized cross-correlation.
     /// Returns nil if no confident echo lag is found.
     static func estimateDelay(mic: [Float], reference: [Float], maxLag: Int) -> Int? {
-        // Correlate over a window that fits for every candidate lag.
-        let window = min(mic.count - maxLag, reference.count, Int(48_000))
-        guard window > 1_000 else { return 0 }
+        estimateDelay(mic: mic, reference: reference, lags: 0...maxLag)
+    }
 
-        let refEnergy = energy(Array(reference[0..<window]))
-        guard refEnergy > 0 else { return nil }
+    /// Like `estimateDelay(mic:reference:maxLag:)` but over an arbitrary lag
+    /// range — negative lags mean the echo *leads* the reference slice (the
+    /// caller's pre-alignment overshot).
+    static func estimateDelay(
+        mic: [Float], reference: [Float], lags: ClosedRange<Int>
+    ) -> Int? {
+        let maxAbs = max(abs(lags.lowerBound), abs(lags.upperBound))
+        // Correlate over a window that fits for every candidate lag. Too
+        // little overlap to judge: assume aligned if that's a candidate,
+        // otherwise report no confident lag.
+        let window = min(mic.count - maxAbs, reference.count - maxAbs, Int(48_000))
+        guard window > 1_000 else { return lags.contains(0) ? 0 : nil }
 
         var bestLag = 0
         var bestScore: Float = 0
         mic.withUnsafeBufferPointer { micPtr in
             reference.withUnsafeBufferPointer { refPtr in
-                for lag in 0...maxLag {
+                for lag in lags {
+                    let micStart = max(lag, 0)
+                    let refStart = max(-lag, 0)
+                    guard micStart + window <= mic.count,
+                          refStart + window <= reference.count else { continue }
                     var dot: Float = 0
-                    vDSP_dotpr(micPtr.baseAddress! + lag, 1, refPtr.baseAddress!, 1, &dot, vDSP_Length(window))
+                    vDSP_dotpr(
+                        micPtr.baseAddress! + micStart, 1,
+                        refPtr.baseAddress! + refStart, 1,
+                        &dot, vDSP_Length(window)
+                    )
                     let score = abs(dot)
                     if score > bestScore {
                         bestScore = score
@@ -95,10 +112,13 @@ public enum EchoCanceller {
             }
         }
 
-        // Confidence: normalized correlation against the mic window at the best
-        // lag. Low confidence ⇒ no clear echo ⇒ don't cancel.
-        let micEnergy = energy(Array(mic[bestLag..<bestLag + window]))
-        guard micEnergy > 0 else { return nil }
+        // Confidence: normalized correlation at the best lag. Low confidence
+        // ⇒ no clear echo ⇒ don't cancel.
+        let micStart = max(bestLag, 0)
+        let refStart = max(-bestLag, 0)
+        let micEnergy = energy(Array(mic[micStart..<micStart + window]))
+        let refEnergy = energy(Array(reference[refStart..<refStart + window]))
+        guard micEnergy > 0, refEnergy > 0 else { return nil }
         let normalized = bestScore / (sqrtf(micEnergy) * sqrtf(refEnergy))
         return normalized >= 0.1 ? bestLag : nil
     }
@@ -108,8 +128,20 @@ public enum EchoCanceller {
     static func nlms(
         mic: [Float], reference: [Float], delay: Int, parameters p: Parameters
     ) -> [Float] {
+        var weights = [Float](repeating: 0, count: p.filterTaps)
+        return nlms(mic: mic, reference: reference, delay: delay, parameters: p, weights: &weights)
+    }
+
+    /// NLMS with caller-owned weights, so long-form (meeting) capture can keep
+    /// the converged filter across chunks instead of re-learning the room
+    /// every few seconds — re-convergence is exactly where echo leaked.
+    static func nlms(
+        mic: [Float], reference: [Float], delay: Int, parameters p: Parameters,
+        weights: inout [Float]
+    ) -> [Float] {
         let n = mic.count
         let taps = p.filterTaps
+        precondition(weights.count == taps, "weights must match filterTaps")
 
         // Reference aligned so refAligned[i] is the sample that echoes into
         // mic[i], with `taps-1` leading zeros so each filter window is a
@@ -122,7 +154,6 @@ public enum EchoCanceller {
             }
         }
 
-        var weights = [Float](repeating: 0, count: taps)
         var out = [Float](repeating: 0, count: n)
         let block = max(64, p.dtdBlock)
 
@@ -182,5 +213,77 @@ public enum EchoCanceller {
         var e: Float = 0
         vDSP_svesq(x, 1, &e, vDSP_Length(x.count))
         return e
+    }
+}
+
+/// Streaming echo cancellation for long-form (meeting) capture.
+///
+/// `EchoCanceller.cancel` is one-shot: per 10-second meeting chunk that meant
+/// (a) the filter re-converged from zero every chunk and (b) the first
+/// `delay + filter length` of every chunk had no reference history to cancel
+/// against — together, seconds of leaked echo per chunk. This wrapper keeps
+/// the converged weights, the bulk-delay estimate, AND a reference-history
+/// tail across chunks, so mid-meeting chunks cancel from their first sample.
+///
+/// Contract: chunks must be contiguous — each call's `reference` continues
+/// exactly where the previous call's ended, aligned 1:1 with `mic` on a
+/// shared timeline (the caller biases the alignment so the true delay is
+/// positive). Falls back to the raw mic whenever there's no usable
+/// reference, so it can never make a chunk worse.
+///
+/// Not thread-safe — feed it chunks serially (the recorder awaits each pass).
+/// `@unchecked Sendable` so it can hop to a background task for the DSP.
+public final class EchoCancellerStream: @unchecked Sendable {
+    private var weights: [Float]
+    /// Bulk delay relative to the chunk-aligned reference (no history).
+    private var baseDelay: Int?
+    /// Tail of previous chunks' reference — covers `maxDelay + taps` so the
+    /// start of the next chunk has something to cancel against.
+    private var history: [Float] = []
+    private let parameters: EchoCanceller.Parameters
+
+    public init(parameters: EchoCanceller.Parameters = .init()) {
+        self.parameters = parameters
+        self.weights = [Float](repeating: 0, count: parameters.filterTaps)
+    }
+
+    public func process(
+        mic: [Float], reference raw: [Float], sampleRate: Double
+    ) -> [Float] {
+        guard !mic.isEmpty else { return mic }
+        // Normalize the reference to exactly the mic's span (zero-pad a
+        // not-yet-filled tail) so cross-call contiguity holds.
+        var reference = raw.count > mic.count ? Array(raw.prefix(mic.count)) : raw
+        if reference.count < mic.count {
+            reference += [Float](repeating: 0, count: mic.count - reference.count)
+        }
+
+        let h = history.count
+        let combined = history + reference
+        defer {
+            let keep = Int(parameters.maxDelaySeconds * sampleRate) + parameters.filterTaps
+            history = Array(combined.suffix(keep))
+        }
+
+        guard EchoCanceller.rms(reference) >= parameters.referenceSilenceRMS else {
+            return mic
+        }
+        if baseDelay == nil {
+            let maxLag = Int(parameters.maxDelaySeconds * sampleRate)
+            // Need correlation-window headroom for a confident estimate;
+            // short chunks just pass through until a long one arrives.
+            guard mic.count > maxLag + 16_000 else { return mic }
+            // Prepended history shifts the reference later in `combined`, so
+            // a chunk-relative delay D appears as lag D - h here.
+            guard let found = EchoCanceller.estimateDelay(
+                mic: mic, reference: combined, lags: (-h)...(maxLag - h)
+            ) else { return mic }
+            baseDelay = found + h
+        }
+        guard let baseDelay else { return mic }
+        return EchoCanceller.nlms(
+            mic: mic, reference: combined, delay: baseDelay - h,
+            parameters: parameters, weights: &weights
+        )
     }
 }

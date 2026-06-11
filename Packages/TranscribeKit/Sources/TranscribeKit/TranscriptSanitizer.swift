@@ -12,15 +12,17 @@ public enum TranscriptSanitizer {
     static let nonSpeechWords: Set<String> = [
         "blank_audio", "blank audio", "silence", "silent", "no audio",
         "inaudible", "unintelligible", "noise", "background noise",
-        "music", "music playing", "applause", "laughter", "laughs",
+        "music", "music playing", "intro music", "outro music",
+        "music fades", "music fades out", "applause", "laughter", "laughs",
         "clears throat", "coughing", "beep", "static"
     ]
 
     /// Removes non-speech markers and collapses the whitespace they leave behind.
     public static func clean(_ text: String) -> String {
-        // Match a [...] or (...) chunk and drop it only if its inner text is a
-        // known non-speech marker — so legitimate parentheticals are preserved.
-        let pattern = #"[\[(]\s*([^\])]*?)\s*[\])]"#
+        // Match a [...], (...), or *...* chunk and drop it only if its inner
+        // text is a known non-speech marker — so legitimate parentheticals
+        // are preserved.
+        let pattern = #"[\[(]\s*([^\])]*?)\s*[\])]|\*\s*([^*]*?)\s*\*"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else {
             return text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -28,7 +30,9 @@ public enum TranscriptSanitizer {
         var result = ""
         var cursor = 0
         for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            let inner = ns.substring(with: match.range(at: 1))
+            let innerRange = match.range(at: 1).location != NSNotFound
+                ? match.range(at: 1) : match.range(at: 2)
+            let inner = ns.substring(with: innerRange)
                 .lowercased()
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if nonSpeechWords.contains(inner) {

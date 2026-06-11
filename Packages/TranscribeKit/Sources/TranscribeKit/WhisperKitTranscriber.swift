@@ -100,7 +100,10 @@ public actor WhisperKitTranscriber: Transcriber {
             usePrefillPrompt: true,
             detectLanguage: false,
             skipSpecialTokens: true,
-            withoutTimestamps: true
+            withoutTimestamps: true,
+            // Split long audio at VAD boundaries and decode windows
+            // concurrently — a >60s dictation took ~10s sequentially.
+            chunkingStrategy: .vad
         )
         let results = try await pipeline.transcribe(
             audioArray: samples, decodeOptions: options
@@ -132,7 +135,8 @@ public actor WhisperKitTranscriber: Transcriber {
             usePrefillPrompt: true,
             detectLanguage: false,
             skipSpecialTokens: true,
-            withoutTimestamps: false
+            withoutTimestamps: false,
+            chunkingStrategy: .vad
         )
         let results = try await pipeline.transcribe(
             audioArray: samples, decodeOptions: options
