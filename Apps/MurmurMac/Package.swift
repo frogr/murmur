@@ -39,6 +39,18 @@ let package = Package(
                 .product(name: "RefineKit", package: "RefineKit"),
                 .product(name: "TranscribeKit", package: "TranscribeKit")
             ]
+        ),
+        // Accuracy + bleed-rejection benchmark over a battery of synthesized
+        // recordings (real Whisper + real echo cancellation). Reports WER and
+        // bleed rejection. Not shipped. swift run -c release murmur-bench
+        .executableTarget(
+            name: "murmur-bench",
+            dependencies: [
+                .product(name: "MurmurCore", package: "MurmurCore"),
+                .product(name: "CaptureKit", package: "CaptureKit"),
+                .product(name: "RefineKit", package: "RefineKit"),
+                .product(name: "TranscribeKit", package: "TranscribeKit")
+            ]
         )
     ]
 )

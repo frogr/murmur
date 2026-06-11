@@ -2,6 +2,39 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-11 — Accuracy + bleed: offline reference AEC, turbo model, decoupled preview
+
+A coordinated pass on transcription quality and speaker bleed (the goal: "don't
+transcribe system audio, stay accurate, stay fast").
+
+- **Model.** Default Whisper variant is now **large-v3-turbo** (was base.en) —
+  the single biggest accuracy lever, ANE-accelerated so still fast for short
+  dictations. Decoding forces English (turbo is multilingual; auto-detect
+  misfires on short clips) and drops timestamps.
+- **Decoupled live preview.** The streaming preview re-transcribes the growing
+  buffer; running that on the *same* model/actor as the authoritative pass risks
+  contention. Previews now run on a separate **tiny.en** pipeline (auto-
+  provisioned in the background), so the final transcribe is always full-quality
+  and uncontended.
+- **Echo cancellation, done right.** After VPIO was abandoned (it ducks all
+  system audio — see below), the non-ducking approach is reference-based
+  cancellation, made tractable by push-to-talk: we capture the system audio as a
+  reference during dictation and cancel **offline** on the recorded buffers
+  after release. `EchoCanceller` (Accelerate) estimates the bulk speaker→mic
+  delay by cross-correlation, then runs an NLMS adaptive filter with a **block
+  coherence double-talk detector** (adapt only when the mic correlates with the
+  delay-aligned reference; freeze when the user's voice decorrelates it, so the
+  voice is never distorted). It never touches audio output, so nothing ducks,
+  and it falls back to the raw mic whenever there's no usable reference. Gated by
+  a "Cancel speaker audio" setting + Screen Recording permission; reference is
+  transient, never stored.
+- **Testability.** The whole point of the offline DSP approach is that it's
+  verifiable without hardware: `EchoCancellerTests` proves echo-only ERLE >12 dB
+  and double-talk ERLE >6 dB with voice preserved, using synthetic mixtures. The
+  `murmur-bench` headless tool runs a battery of `say`-synthesized recordings
+  through the real WhisperKit + EchoCanceller and reports WER and bleed
+  rejection end to end.
+
 ## 2026-06-11 — Voice-processing AEC abandoned entirely (ducks all system audio)
 
 Final word on the echo-cancellation saga. Even wired correctly (output node
