@@ -25,6 +25,8 @@ final class HUDModel: ObservableObject {
     var onInsert: (() -> Void)?
     /// Swap the inserted text for the AI version.
     var onUseAI: (() -> Void)?
+    /// Dismiss the notch immediately (close button).
+    var onDismiss: (() -> Void)?
 
     enum Phase: Equatable {
         case listening
@@ -113,6 +115,7 @@ final class HUDController {
         model.onCopy = onCopy
         model.onInsert = onInsert
         model.onUseAI = nil
+        model.onDismiss = { [weak self] in self?.hide() }
         model.phase = .result
         panel.ignoresMouseEvents = false
         layout()
@@ -262,6 +265,17 @@ struct NotchView: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.green)
                 }
+                Button {
+                    model.onDismiss?()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .padding(4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss")
             }
 
             Text(model.aiText ?? model.transcript)
