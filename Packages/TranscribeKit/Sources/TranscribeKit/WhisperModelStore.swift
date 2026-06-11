@@ -49,7 +49,7 @@ public enum WhisperModelCatalog {
     ]
 
     public static var defaultVariant: WhisperModelVariant {
-        recommendedVariants[1] // base.en: good speed/quality default
+        recommendedVariants[3] // large-v3-turbo: best accuracy, ANE-fast
     }
 
     /// Root folder for downloaded models.

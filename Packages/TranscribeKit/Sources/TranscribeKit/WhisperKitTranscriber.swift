@@ -9,14 +9,18 @@ public actor WhisperKitTranscriber: Transcriber {
     private var pipeline: WhisperKit?
     private var loadedVariant: String?
     private let settings: SettingsStore
+    private let variantOverride: String?
     private let log = Log.logger(category: "WhisperKitTranscriber")
 
-    public init(settings: SettingsStore = .shared) {
+    /// - Parameter variant: pin a specific model (e.g. a tiny model for the
+    ///   live-preview pipeline) instead of following the user's selected model.
+    public init(settings: SettingsStore = .shared, variant: String? = nil) {
         self.settings = settings
+        self.variantOverride = variant
     }
 
     private var selectedVariant: String {
-        settings.get(.selectedWhisperModel)
+        variantOverride ?? settings.get(.selectedWhisperModel)
     }
 
     public var isReady: Bool {
@@ -40,6 +44,17 @@ public actor WhisperKitTranscriber: Transcriber {
             }
         )
         log.info("downloaded \(variant, privacy: .public)")
+    }
+
+    /// Downloads this transcriber's variant if it isn't on disk yet. Used to
+    /// auto-provision the small live-preview model quietly in the background;
+    /// never call this on the main model (that download is user-initiated with
+    /// progress UI).
+    public func ensureDownloaded() async throws {
+        let variant = selectedVariant
+        guard !WhisperModelCatalog.isDownloaded(variant) else { return }
+        log.info("auto-provisioning preview model \(variant, privacy: .public)")
+        try await download(variant: variant) { _ in }
     }
 
     public func prepare() async throws {
@@ -73,11 +88,19 @@ public actor WhisperKitTranscriber: Transcriber {
         try await prepare()
         guard let pipeline else { throw TranscriberError.modelNotDownloaded }
 
+        // Force English (the turbo model is multilingual; auto-detect can
+        // misfire on short/noisy clips), drop timestamps we don't need for
+        // dictation, and keep WhisperKit's robust defaults for temperature
+        // fallback + compression/logprob/no-speech thresholds. Multilingual is
+        // a future feature; revisit `language` then.
         let options = DecodingOptions(
             task: .transcribe,
+            language: "en",
             temperature: 0,
             usePrefillPrompt: true,
-            skipSpecialTokens: true
+            detectLanguage: false,
+            skipSpecialTokens: true,
+            withoutTimestamps: true
         )
         let results = try await pipeline.transcribe(
             audioArray: samples, decodeOptions: options

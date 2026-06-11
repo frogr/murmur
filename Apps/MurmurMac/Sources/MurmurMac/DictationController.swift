@@ -26,6 +26,12 @@ final class DictationController {
     private let dictionaryStore = PersonalDictionaryStore()
     let transcriber: WhisperKitTranscriber
 
+    /// Separate tiny-model pipeline for the live preview, so the authoritative
+    /// transcribe (the user's chosen, accurate model) never contends with the
+    /// rolling re-transcribes or loses accuracy. Auto-provisioned in the
+    /// background; previews simply don't appear until it's ready.
+    private let previewTranscriber = WhisperKitTranscriber(variant: "openai_whisper-tiny.en")
+
     private let foundationModels = FoundationModelsEngine()
     private let llama = LlamaEngine()
 
@@ -122,6 +128,11 @@ final class DictationController {
         Task.detached(priority: .utility) { [transcriber] in
             try? await transcriber.prepare()
         }
+        // Quietly provision + warm the tiny preview model in the background.
+        Task.detached(priority: .utility) { [previewTranscriber] in
+            try? await previewTranscriber.ensureDownloaded()
+            try? await previewTranscriber.prepare()
+        }
         prewarmLLMIfNeeded()
     }
 
@@ -175,7 +186,8 @@ final class DictationController {
             while !Task.isCancelled, self.state == .recording {
                 let samples = self.capture.snapshotSamples()
                 if samples.count >= Int(AudioCapture.targetSampleRate * Self.streamingMinSeconds) {
-                    let result = try? await self.transcriber.transcribe(
+                    // Preview pipeline (tiny model) — decoupled from the final.
+                    let result = try? await self.previewTranscriber.transcribe(
                         samples: samples, sampleRate: AudioCapture.targetSampleRate
                     )
                     if let result, self.state == .recording {
