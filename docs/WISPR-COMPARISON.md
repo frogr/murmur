@@ -12,6 +12,11 @@ Last run: 2026-06-11, Apple Silicon, model `openai_whisper-small.en`.
 | Metric | Murmur | Notes |
 | --- | --- | --- |
 | Dictation WER (5-sentence battery) | **0.0%** | rule-refined output vs reference |
+| Stress WER: mic noise at 10 dB SNR | **0.0%** | |
+| Stress WER: fast speech (~21% faster) | **0.0%** | |
+| Stress WER: number/date-dense content | **5.6%** | all "errors" are formatting variants (3.30 vs 3:30) |
+| Quality ceiling (large-v3-turbo, local, same stress battery) | **0.0%** | the model class cloud services run — available locally in Settings |
+| Meeting attribution under room noise (14 dB SNR) | **0/8 leakage, 5/5 my words** | |
 | Bleed words leaking into transcript | **0/6** | media playing at 0.6× mic gain |
 | Voice WER after echo cancellation | **0.0%** | cancellation never costs accuracy |
 | Meeting attribution: echo → "Me" leakage | **0/4 keywords** | waveform arbitration |

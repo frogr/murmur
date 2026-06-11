@@ -15,7 +15,7 @@ import TranscribeKit
 
 // MARK: - Audio helpers
 
-func synthesize(_ text: String, voice: String? = nil) throws -> [Float] {
+func synthesize(_ text: String, voice: String? = nil, rate: Int? = nil) throws -> [Float] {
     let url = URL(fileURLWithPath: NSTemporaryDirectory())
         .appendingPathComponent("bench-\(UUID().uuidString).wav")
     defer { try? FileManager.default.removeItem(at: url) }
@@ -24,6 +24,7 @@ func synthesize(_ text: String, voice: String? = nil) throws -> [Float] {
     say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
     var args = ["-o", url.path, "--data-format=LEI16@22050"]
     if let voice { args += ["-v", voice] }
+    if let rate { args += ["-r", "\(rate)"] }
     args.append(text)
     say.arguments = args
     try say.run()
@@ -128,6 +129,45 @@ for s in sentences {
 let avgWER = werTotal / Double(sentences.count)
 print(String(format: "  average WER: %.1f%%\n", avgWER * 100))
 if avgWER > 0.20 { print("  ✗ accuracy below bar (>20%% WER)"); failures += 1 }
+
+// 1b. Stress accuracy --------------------------------------------------------
+// Adversarial, not sunny-day: noise on the mic, fast speech, number-dense
+// content. This is where transcription quality claims earn their keep.
+print("── Stress accuracy ──")
+
+func addNoise(_ samples: [Float], snrDB: Float, seed: UInt64 = 99) -> [Float] {
+    var voiceEnergy: Float = 0
+    for s in samples { voiceEnergy += s * s }
+    let voiceRMS = sqrtf(voiceEnergy / Float(max(samples.count, 1)))
+    let noiseRMS = voiceRMS / powf(10, snrDB / 20)
+    var state = seed
+    return samples.map { sample in
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        let r = Float(Int32(truncatingIfNeeded: state >> 32)) / Float(Int32.max)
+        return sample + r * noiseRMS * 1.732 // uniform → matching RMS
+    }
+}
+
+let stressCases: [(name: String, reference: String, audio: [Float])] = try {
+    let numbers = "the meeting moved from 3:30 to 4:15 on november 12 and the budget grew by 12%"
+    let plain = "please remember to send the report before lunch"
+    return [
+        ("noisy (10 dB SNR)", plain, addNoise(try synthesize(plain), snrDB: 10)),
+        ("fast speech", plain, try synthesize(plain, rate: 230)),
+        ("numbers + dates", numbers, try synthesize(numbers)),
+    ]
+}()
+
+var stressTotal = 0.0
+for c in stressCases {
+    let out = try await transcribe(c.audio)
+    let e = wer(reference: c.reference, hypothesis: out)
+    stressTotal += e
+    print(String(format: "  WER %5.1f%%  | %-18@ | %@", e * 100, c.name as NSString, out))
+}
+let stressWER = stressTotal / Double(stressCases.count)
+print(String(format: "  average stress WER: %.1f%%\n", stressWER * 100))
+if stressWER > 0.25 { print("  ✗ stress accuracy below bar (>25%% WER)"); failures += 1 }
 
 // 2. Bleed rejection --------------------------------------------------------
 print("── Speaker-bleed rejection ──")
@@ -294,6 +334,34 @@ if voice1Speakers.isEmpty || voice2Speakers.isEmpty
 }
 print()
 
+// 3b. Meeting attribution under room noise -----------------------------------
+print("── Meeting attribution under room noise (~14 dB SNR) ──")
+let noisyMic = addNoise(micChan, snrDB: 14, seed: 7)
+let noisyStream = EchoCancellerStream(parameters: meetingParams)
+let noisyCleaned = noisyStream.process(
+    mic: noisyMic, reference: sysChan, sampleRate: Double(sr)
+)
+var noisyEvents: [SpeakerTurn] = []
+let noisyGated = VoiceActivityGate.gate(noisyCleaned, sampleRate: Double(sr))
+if let delay = noisyStream.lockedDelay {
+    noisyEvents += try await decodeTurns(
+        noisyGated, speaker: "Me", arbitration: (noisyMic, sysChan, delay)
+    )
+} else {
+    noisyEvents += try await decodeTurns(noisyGated, speaker: "Me")
+}
+// The clean system channel is unchanged — reuse its decoded events.
+noisyEvents += meetingEvents.filter { $0.speaker == "Them" }
+let noisyTurns = SpeakerTurn.interleave(SpeakerTurn.dropEchoDuplicates(noisyEvents))
+let noisyMe = noisyTurns.filter { $0.speaker == "Me" }.map(\.text).joined(separator: " ")
+let noisyLeak = keywordHits(themKeywords + them2Keywords, in: noisyMe)
+let noisyMeHits = keywordHits(meKeywords, in: noisyMe)
+print("  them→Me leakage under noise : \(noisyLeak)/\(themKeywords.count + them2Keywords.count) (want ≤1)")
+print("  my words on Me under noise  : \(noisyMeHits)/\(meKeywords.count)")
+if noisyLeak > 1 { print("  ✗ noise broke echo rejection"); failures += 1 }
+if noisyMeHits < meKeywords.count - 1 { print("  ✗ noise lost user speech"); failures += 1 }
+print()
+
 // 4. Latency ----------------------------------------------------------------
 print("── Latency (decode time vs audio length) ──")
 var latencyClip: [Float] = []
@@ -313,6 +381,25 @@ for seconds in [5.0, 15.0, 60.0] {
     if took > seconds * 0.5 {
         print("  ✗ decode slower than 0.5x real-time"); failures += 1
     }
+}
+
+// 5. Quality ceiling (informational) -----------------------------------------
+// large-v3-turbo is the model class cloud dictation services run server-side;
+// running the same stress battery through it shows the local quality ceiling
+// available in Settings.
+let turboVariant = "openai_whisper-large-v3-v20240930_turbo"
+if WhisperModelCatalog.isDownloaded(turboVariant) {
+    print("── Quality ceiling (large-v3-turbo, local) ──")
+    let turbo = WhisperKitTranscriber(variant: turboVariant)
+    var turboTotal = 0.0
+    for c in stressCases {
+        let raw = try await turbo.transcribe(samples: c.audio, sampleRate: 16_000)
+        let out = await RefinerChain([RuleRefiner()]).refine(raw.text)
+        let e = wer(reference: c.reference, hypothesis: out)
+        turboTotal += e
+        print(String(format: "  WER %5.1f%%  | %-18@ | %@", e * 100, c.name as NSString, out))
+    }
+    print(String(format: "  average stress WER (turbo): %.1f%%", turboTotal / Double(stressCases.count) * 100))
 }
 
 print()
