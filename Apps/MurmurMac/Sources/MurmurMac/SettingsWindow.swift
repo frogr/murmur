@@ -67,6 +67,7 @@ struct GeneralSettingsView: View {
     @State private var defaultMode: FormattingMode = SettingsStore.shared.get(.modePolicy).defaultMode
     @State private var showFloatingMic: Bool = SettingsStore.shared.get(.showFloatingMic)
     @State private var cancelBleed: Bool = SettingsStore.shared.get(.cancelSpeakerBleed)
+    @State private var autoStop: Bool = SettingsStore.shared.get(.handsFreeAutoStop)
 
     var body: some View {
         Form {
@@ -92,6 +93,13 @@ struct GeneralSettingsView: View {
                 }
                 KeyboardShortcuts.Recorder("Extra shortcut:", name: .holdToDictate)
                 Text("Hold either one to dictate; release to insert. Double-click right ⌘ for hands-free; right ⌘ + M to record a meeting.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Auto-stop hands-free after a pause", isOn: $autoStop)
+                    .onChange(of: autoStop) { _, newValue in
+                        SettingsStore.shared.set(.handsFreeAutoStop, to: newValue)
+                    }
+                Text("In hands-free mode, finish automatically a couple of seconds after you stop talking — no need to press the key again. Push-to-talk always stops on release.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

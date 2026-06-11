@@ -12,6 +12,9 @@ extension SettingKey where Value == Bool {
     /// release. Needs Screen Recording permission; the reference is used
     /// transiently and never stored. Doesn't duck any audio.
     static let cancelSpeakerBleed = SettingKey<Bool>("cancelSpeakerBleed", default: true)
+    /// In hands-free (toggle) dictation, finish automatically after a short
+    /// pause instead of requiring a second key press.
+    static let handsFreeAutoStop = SettingKey<Bool>("handsFreeAutoStop", default: true)
 }
 
 extension SettingKey where Value == String {
@@ -71,6 +74,16 @@ final class DictationController {
     /// Pause between rolling re-transcriptions of the growing buffer.
     private static let streamingIntervalMS: UInt64 = 850
 
+    /// Hands-free (toggle) recording auto-stops after a pause; push-to-talk
+    /// stops on key release and ignores these.
+    private var isHandsFree = false
+    private var recordingStartedAt: Date?
+    private var lastVoiceAt: Date?
+    /// Finish this long after the last detected voice (hands-free).
+    private static let autoStopSilence: TimeInterval = 2.5
+    /// If no voice is ever detected, give up after this long (hands-free).
+    private static let autoStopNoVoice: TimeInterval = 7
+
     /// The most recent inserted text, so the notch's Copy / Insert buttons can
     /// act on it.
     private var lastInserted: String = ""
@@ -112,7 +125,7 @@ final class DictationController {
     /// recording (same begin/end path as push-to-talk).
     func toggleDictation() {
         switch state {
-        case .idle: beginDictation()
+        case .idle: beginDictation(handsFree: true)
         case .recording: endDictation()
         case .transcribing: break
         }
@@ -167,12 +180,15 @@ final class DictationController {
         }
     }
 
-    private func beginDictation() {
+    private func beginDictation(handsFree: Bool = false) {
         guard state == .idle else { return }
         guard case .granted = MicrophonePermission.status else {
             onPermissionProblem?()
             return
         }
+        isHandsFree = handsFree
+        recordingStartedAt = Date()
+        lastVoiceAt = nil
         targetBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         applyPreferredDevice()
         do {
@@ -207,17 +223,30 @@ final class DictationController {
             while !Task.isCancelled, self.state == .recording {
                 let samples = self.capture.snapshotSamples()
                 let sr = AudioCapture.targetSampleRate
-                if samples.count >= Int(sr * Self.streamingMinSeconds),
-                   VoiceActivityGate.containsVoice(samples, sampleRate: sr) {
-                    // Gate out quiet background so the preview shows the user's
-                    // voice, not whatever's bleeding in. Preview pipeline (tiny
-                    // model) is decoupled from the final.
-                    let gated = VoiceActivityGate.gate(samples, sampleRate: sr)
-                    let result = try? await self.previewTranscriber.transcribe(
-                        samples: gated, sampleRate: sr
-                    )
-                    if let result, self.state == .recording {
-                        self.hud.showPartial(result.text)
+                if samples.count >= Int(sr * Self.streamingMinSeconds) {
+                    // Voice in the most recent window tracks "still talking" for
+                    // hands-free auto-stop (the whole buffer always contains the
+                    // earlier voice, so it can't be used for silence detection).
+                    let recent = Array(samples.suffix(Int(sr * 1.2)))
+                    if VoiceActivityGate.containsVoice(recent, sampleRate: sr) {
+                        self.lastVoiceAt = Date()
+                    }
+                    // Preview: gate out quiet background and transcribe the whole
+                    // buffer if it has any voice. Preview pipeline (tiny model)
+                    // is decoupled from the final.
+                    if VoiceActivityGate.containsVoice(samples, sampleRate: sr) {
+                        let gated = VoiceActivityGate.gate(samples, sampleRate: sr)
+                        let result = try? await self.previewTranscriber.transcribe(
+                            samples: gated, sampleRate: sr
+                        )
+                        if let result, self.state == .recording {
+                            self.hud.showPartial(result.text)
+                        }
+                    }
+                    // Hands-free: finish automatically after a pause.
+                    if self.isHandsFree, self.shouldAutoStop() {
+                        self.endDictation()
+                        break
                     }
                 }
                 try? await Task.sleep(nanoseconds: Self.streamingIntervalMS * 1_000_000)
@@ -261,6 +290,20 @@ final class DictationController {
         )
         log.info("echo cancellation applied (ref \(reference.count, privacy: .public) samples)")
         return cleaned
+    }
+
+    /// Whether hands-free recording should auto-finish: a pause after speech,
+    /// or no speech at all for a while. Off when the setting is disabled.
+    private func shouldAutoStop() -> Bool {
+        guard SettingsStore.shared.get(.handsFreeAutoStop) else { return false }
+        let now = Date()
+        if let last = lastVoiceAt {
+            return now.timeIntervalSince(last) > Self.autoStopSilence
+        }
+        if let start = recordingStartedAt {
+            return now.timeIntervalSince(start) > Self.autoStopNoVoice
+        }
+        return false
     }
 
     /// Discards the in-progress recording without inserting (notch Cancel).
