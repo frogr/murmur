@@ -44,6 +44,13 @@ final class DictationController {
 
     private var targetBundleID: String?
 
+    /// Rolling live-transcription loop while recording (streaming preview).
+    private var streamingTask: Task<Void, Never>?
+    /// Don't re-transcribe until at least this much audio has accumulated.
+    private static let streamingMinSeconds: Double = 0.6
+    /// Pause between rolling re-transcriptions of the growing buffer.
+    private static let streamingIntervalMS: UInt64 = 850
+
     /// The most recent inserted text, so the notch's Copy / Insert buttons can
     /// act on it.
     private var lastInserted: String = ""
@@ -151,10 +158,38 @@ final class DictationController {
             try? await transcriber.prepare()
         }
         prewarmLLMIfNeeded()
+        startStreaming()
+    }
+
+    /// Live preview: while recording, periodically transcribe the audio captured
+    /// so far and show it in the notch. Sequential (awaits each transcribe) so
+    /// slow runs never pile up. Display-only — the authoritative transcript is
+    /// the final transcribe on release.
+    private func startStreaming() {
+        streamingTask?.cancel()
+        streamingTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled, self.state == .recording {
+                let samples = self.capture.snapshotSamples()
+                if samples.count >= Int(AudioCapture.targetSampleRate * Self.streamingMinSeconds) {
+                    let result = try? await self.transcriber.transcribe(
+                        samples: samples, sampleRate: AudioCapture.targetSampleRate
+                    )
+                    if let result, self.state == .recording {
+                        self.hud.showPartial(result.text)
+                    }
+                }
+                try? await Task.sleep(nanoseconds: Self.streamingIntervalMS * 1_000_000)
+            }
+        }
     }
 
     private func endDictation() {
         guard state == .recording else { return }
+        // Stop streaming first so its in-flight transcribe doesn't delay the
+        // authoritative one (and no stale partial overwrites the result).
+        streamingTask?.cancel()
+        streamingTask = nil
         let recording = capture.stop()
         state = .transcribing
         hud.showTranscribing()

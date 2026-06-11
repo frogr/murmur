@@ -32,6 +32,10 @@ final class HUDModel: ObservableObject {
     @Published var elapsed: TimeInterval = 0
     @Published var phase: Phase = .idle
 
+    /// Live partial transcript shown while still recording (streaming preview).
+    /// Updated every ~second from a rolling re-transcribe; cleared on reset.
+    @Published var partial: String = ""
+
     /// The rule-cleaned transcript shown after transcription.
     @Published var transcript: String = ""
     /// The AI-refined version, filled in if the LLM finishes in time.
@@ -73,6 +77,7 @@ final class HUDModel: ObservableObject {
         levels = Array(repeating: 0, count: Self.barCount)
         elapsed = 0
         phase = .listening
+        partial = ""
         transcript = ""
         aiText = nil
     }
@@ -209,6 +214,16 @@ final class HUDController {
         panel.orderFrontRegardless()
     }
 
+    /// Updates the live streaming transcript shown while recording. Ignored
+    /// once we've left the listening state (stale in-flight result).
+    func showPartial(_ text: String) {
+        guard model.phase == .listening else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != model.partial else { return }
+        model.partial = trimmed
+        layout()
+    }
+
     func showTranscribing() {
         stopElapsedTimer()
         model.phase = .transcribing
@@ -307,6 +322,8 @@ final class HUDController {
         // Fixed zone sized for the grown pill; the pill scales smoothly within
         // it (so growth is in-place, not a panel resize).
         case .idle: width = 190
+        // Widen while streaming live text so a useful tail is visible.
+        case .listening: width = model.partial.isEmpty ? 300 : 460
         default: width = 300
         }
         let height: CGFloat = model.phase == .idle ? 54 : max(54, fitting.height)
@@ -391,7 +408,18 @@ struct NotchView: View {
     private var listening: some View {
         HStack(spacing: 12) {
             RecordingDot()
-            WaveformView(levels: model.levels, gradient: true)
+            if model.partial.isEmpty {
+                WaveformView(levels: model.levels, gradient: true)
+            } else {
+                // Live transcript preview: show the most recent words (tail).
+                Text(model.partial)
+                    .font(.system(.callout, design: .rounded).weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .frame(maxWidth: 320, alignment: .leading)
+                    .transition(.opacity)
+            }
             Text(timeString(model.elapsed))
                 .font(.system(.callout, design: .rounded).monospacedDigit().weight(.semibold))
                 .foregroundStyle(MurmurTheme.accent)
@@ -399,6 +427,7 @@ struct NotchView: View {
         .padding(.horizontal, 18)
         .frame(height: 54)
         .background(activeBackground)
+        .animation(.easeInOut(duration: 0.15), value: model.partial)
     }
 
     private var transcribing: some View {
