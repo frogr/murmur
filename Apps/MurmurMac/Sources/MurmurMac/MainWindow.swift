@@ -203,6 +203,13 @@ final class HistoryModel: ObservableObject {
 
     init(store: ClipStore?) {
         self.store = store
+        // Refresh live as dictations/copies land, so History updates without
+        // switching tabs.
+        NotificationCenter.default.addObserver(
+            forName: .murmurClipsChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reload() }
+        }
     }
 
     func reload() {
@@ -395,6 +402,9 @@ struct StatsView: View {
         }
         .navigationTitle("Stats")
         .onAppear(perform: compute)
+        .onReceive(NotificationCenter.default.publisher(for: .murmurClipsChanged)) { _ in
+            compute()
+        }
     }
 
     private func compute() {

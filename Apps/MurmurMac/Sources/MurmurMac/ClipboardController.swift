@@ -2,6 +2,12 @@ import AppKit
 import ClipKit
 import MurmurCore
 
+extension Notification.Name {
+    /// Posted after the clip store changes (a copy captured or a transcript
+    /// saved) so open views can refresh live.
+    static let murmurClipsChanged = Notification.Name("murmurClipsChanged")
+}
+
 /// Owns the clipboard history: runs the pasteboard monitor, persists items,
 /// and enforces retention.
 @MainActor
@@ -24,6 +30,7 @@ final class ClipboardController {
             guard SettingsStore.shared.get(.clipCaptureEnabled) else { return }
             do {
                 try store.insert(item)
+                NotificationCenter.default.post(name: .murmurClipsChanged, object: nil)
             } catch {
                 self?.log.error("clip insert failed: \(error, privacy: .public)")
             }
@@ -42,6 +49,7 @@ final class ClipboardController {
             textContent: text,
             sourceBundleID: Bundle.main.bundleIdentifier
         ))
+        NotificationCenter.default.post(name: .murmurClipsChanged, object: nil)
     }
 
     private func applyRetentionOccasionally() {
