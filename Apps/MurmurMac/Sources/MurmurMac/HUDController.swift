@@ -406,28 +406,48 @@ struct NotchView: View {
     }
 
     private var listening: some View {
-        HStack(spacing: 12) {
-            RecordingDot()
-            if model.partial.isEmpty {
+        VStack(spacing: 7) {
+            // The recording indicator stays put; the live transcript appears
+            // underneath it (it doesn't replace the waveform).
+            HStack(spacing: 12) {
+                RecordingDot()
                 WaveformView(levels: model.levels, gradient: true)
-            } else {
-                // Live transcript preview: show the most recent words (tail).
+                Text(timeString(model.elapsed))
+                    .font(.system(.callout, design: .rounded).monospacedDigit().weight(.semibold))
+                    .foregroundStyle(MurmurTheme.accent)
+            }
+            if !model.partial.isEmpty {
                 Text(model.partial)
-                    .font(.system(.callout, design: .rounded).weight(.medium))
+                    .font(.system(.subheadline, design: .rounded).weight(.medium))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .truncationMode(.head)
-                    .frame(maxWidth: 320, alignment: .leading)
+                    .frame(maxWidth: 420, alignment: .leading)
                     .transition(.opacity)
             }
-            Text(timeString(model.elapsed))
-                .font(.system(.callout, design: .rounded).monospacedDigit().weight(.semibold))
-                .foregroundStyle(MurmurTheme.accent)
         }
         .padding(.horizontal, 18)
-        .frame(height: 54)
-        .background(activeBackground)
-        .animation(.easeInOut(duration: 0.15), value: model.partial)
+        .padding(.vertical, model.partial.isEmpty ? 0 : 11)
+        .frame(minHeight: 54)
+        .background(activeListeningBackground)
+        .animation(.easeInOut(duration: 0.18), value: model.partial)
+    }
+
+    /// A pill while only the waveform shows; a rounded card once the live
+    /// transcript line appears beneath it.
+    @ViewBuilder private var activeListeningBackground: some View {
+        if model.partial.isEmpty {
+            activeBackground
+        } else {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(MurmurTheme.brandGradient, lineWidth: 1.1)
+                        .opacity(0.7)
+                )
+                .shadow(color: MurmurTheme.accent.opacity(0.26), radius: 14, y: 4)
+        }
     }
 
     private var transcribing: some View {

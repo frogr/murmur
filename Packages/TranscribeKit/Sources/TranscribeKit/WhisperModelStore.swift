@@ -38,18 +38,18 @@ public enum WhisperModelCatalog {
         ),
         WhisperModelVariant(
             name: "openai_whisper-small.en",
-            displayName: "Small (English) — balanced",
+            displayName: "Small (English) — recommended",
             approximateSize: "~950 MB"
         ),
         WhisperModelVariant(
             name: "openai_whisper-large-v3-v20240930_turbo",
-            displayName: "Large v3 Turbo — best quality",
+            displayName: "Large v3 Turbo — most accurate (slower, one-time setup)",
             approximateSize: "~1.6 GB"
         )
     ]
 
     public static var defaultVariant: WhisperModelVariant {
-        recommendedVariants[3] // large-v3-turbo: best accuracy, ANE-fast
+        recommendedVariants[2] // small.en: best accuracy/speed balance
     }
 
     /// Root folder for downloaded models.
