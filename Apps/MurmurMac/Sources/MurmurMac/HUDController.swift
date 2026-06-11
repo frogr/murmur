@@ -352,9 +352,10 @@ final class HUDController {
         let topY = min(max(a.y, frame.minY + height), frame.maxY)
         let target = NSRect(x: cx - width / 2, y: topY - height, width: width, height: height)
         guard target != panel.frame else { return }
-        // Grow/shrink smoothly while live (the moment the streaming text
-        // appears used to be a hard jump). Snap for phase entrances and drags.
-        let live = model.phase == .listening || model.phase == .transcribing
+        // Grow/shrink smoothly through every visible phase change (listening
+        // → transcribing → result used to snap). Snap only for the idle pill
+        // (first show / drags).
+        let live = model.phase != .idle
         let delta = max(
             abs(target.width - panel.frame.width), abs(target.height - panel.frame.height)
         )

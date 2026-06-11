@@ -1,120 +1,115 @@
+import AppKit
 import SwiftUI
 
-/// Murmur's visual identity — one place for the brand color, gradient, and
-/// reusable surface styles so the whole app reads as a designed product, not
-/// stock Mac chrome.
+extension Color {
+    /// Light/dark adaptive color (resolved live by AppKit).
+    init(light: NSColor, dark: NSColor) {
+        self.init(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        })
+    }
+}
+
+/// Murmur's visual identity — warm paper canvas, one deep green, flat
+/// hairline cards. Deliberately quiet: the character comes from the canvas
+/// tone, the typography, and the data — not from glows or gradients.
 enum MurmurTheme {
-    /// Primary brand accent — a vivid emerald green.
-    static let accent = Color(red: 0.18, green: 0.78, blue: 0.44)
-    /// Secondary stop for gradients — a deeper teal-green.
+    /// Primary brand accent — a deep emerald, dark enough to carry text.
+    static let accent = Color(
+        light: NSColor(red: 0.075, green: 0.435, blue: 0.333, alpha: 1),
+        dark: NSColor(red: 0.22, green: 0.78, blue: 0.55, alpha: 1)
+    )
+    /// Lighter companion tint for fills and charts.
+    static let accentSoft = Color(
+        light: NSColor(red: 0.30, green: 0.65, blue: 0.55, alpha: 1),
+        dark: NSColor(red: 0.16, green: 0.55, blue: 0.42, alpha: 1)
+    )
+    /// Secondary stop kept for the few intentional brand-gradient moments.
     static let accent2 = Color(red: 0.07, green: 0.68, blue: 0.55)
-    /// Tertiary — a fresh lime for highlights.
     static let accent3 = Color(red: 0.55, green: 0.85, blue: 0.30)
+
+    /// Warm paper window canvas (Wispr-style), not system gray.
+    static let canvas = Color(
+        light: NSColor(red: 0.969, green: 0.957, blue: 0.929, alpha: 1),
+        dark: NSColor(red: 0.106, green: 0.104, blue: 0.094, alpha: 1)
+    )
+    /// Card surface sitting on the canvas.
+    static let surface = Color(
+        light: NSColor(red: 0.992, green: 0.988, blue: 0.973, alpha: 1),
+        dark: NSColor(red: 0.150, green: 0.148, blue: 0.136, alpha: 1)
+    )
+    /// Hairline for card borders and dividers.
+    static let hairline = Color(
+        light: NSColor(white: 0.0, alpha: 0.09),
+        dark: NSColor(white: 1.0, alpha: 0.09)
+    )
 
     static let brandGradient = LinearGradient(
         colors: [accent, accent2, accent3],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
-
-    static let subtleBrandGradient = LinearGradient(
-        colors: [accent.opacity(0.18), accent2.opacity(0.10)],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
 }
 
-/// A branded backdrop: the system base under layered brand-tinted glows and a
-/// faint diagonal wash, so the app reads as a designed surface rather than
-/// stock dark mode. Adapts to light/dark automatically.
+/// The window backdrop: flat warm paper. The warmth IS the character —
+/// layered glows read as generated, paper reads as designed.
 struct MurmurBackground: View {
     var body: some View {
-        ZStack {
-            Rectangle().fill(.background)
-            LinearGradient(
-                colors: [
-                    MurmurTheme.accent.opacity(0.05),
-                    .clear,
-                    MurmurTheme.accent2.opacity(0.04)
-                ],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
-            RadialGradient(
-                colors: [MurmurTheme.accent.opacity(0.16), .clear],
-                center: UnitPoint(x: 0.92, y: -0.05),
-                startRadius: 0, endRadius: 640
-            )
-            RadialGradient(
-                colors: [MurmurTheme.accent3.opacity(0.07), .clear],
-                center: UnitPoint(x: 0.55, y: 0.35),
-                startRadius: 0, endRadius: 720
-            )
-            RadialGradient(
-                colors: [MurmurTheme.accent2.opacity(0.12), .clear],
-                center: UnitPoint(x: 0.0, y: 1.05),
-                startRadius: 0, endRadius: 560
-            )
-        }
-        .ignoresSafeArea()
+        MurmurTheme.canvas.ignoresSafeArea()
     }
 }
 
 // MARK: - Reusable surfaces
 
-/// A soft, rounded card surface used throughout the app — a faint brand wash
-/// over the base fill, a hairline, and a gentle lift so panes read as layered
-/// surfaces instead of flat boxes.
+/// Flat card: surface fill + hairline, generous radius, no shadow.
 struct MurmurCard<Content: View>: View {
-    var padding: CGFloat = 16
+    var padding: CGFloat = 18
     @ViewBuilder var content: Content
 
     var body: some View {
         content
             .padding(padding)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(.background.secondary)
-            )
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(MurmurTheme.subtleBrandGradient.opacity(0.35))
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(MurmurTheme.surface)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(MurmurTheme.accent.opacity(0.10), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(MurmurTheme.hairline, lineWidth: 1)
             )
-            .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
     }
 }
 
-/// A page header with a brand-tinted icon chip and title/subtitle, giving each
-/// section a consistent, designed top instead of a bare navigation title.
+/// Small ALL-CAPS, letter-spaced label — the Wispr-style stat caption.
+struct StatLabel: View {
+    let text: String
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.caption2.weight(.semibold))
+            .kerning(1.1)
+            .foregroundStyle(.secondary)
+    }
+}
+
+/// A page header: just a confident title and a quiet subtitle. The icon chip
+/// rows were reading as template UI.
 struct PageHeader: View {
     let icon: String
     let title: String
     var subtitle: String?
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(MurmurTheme.accent)
-                .frame(width: 36, height: 36)
-                .background(
-                    MurmurTheme.accent.opacity(0.12),
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.system(.title2, design: .rounded).weight(.bold))
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 26, weight: .bold, design: .rounded))
+            if let subtitle {
+                Text(subtitle)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
-            Spacer()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

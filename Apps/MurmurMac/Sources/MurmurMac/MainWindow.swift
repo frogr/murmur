@@ -134,12 +134,7 @@ struct MainView: View {
                 .scrollContentBackground(.hidden)
                 onDeviceBadge
             }
-            .background(
-                LinearGradient(
-                    colors: [MurmurTheme.accent.opacity(0.08), MurmurTheme.accent2.opacity(0.03)],
-                    startPoint: .top, endPoint: .bottom
-                )
-            )
+            .background(MurmurTheme.canvas)
             .navigationSplitViewColumnWidth(min: 188, ideal: 204, max: 240)
         } detail: {
             detail
@@ -420,6 +415,32 @@ private func wordCount(_ text: String?) -> Int {
     return text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
 }
 
+/// Flat stat card: big rounded numeral, tracked ALL-CAPS label, one quiet
+/// detail line.
+private struct StatCard: View {
+    let label: String
+    let value: String
+    var detail: String?
+
+    var body: some View {
+        MurmurCard {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(value)
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .contentTransition(.numericText())
+                StatLabel(text: label)
+                if let detail {
+                    Divider().padding(.vertical, 2)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
+        }
+    }
+}
+
 // MARK: - Stats
 
 struct StatsView: View {
@@ -433,20 +454,55 @@ struct StatsView: View {
         var pinned = 0
         var thisWeek = 0
         var avgWords = 0
+        /// Dictations per calendar day (start-of-day keyed).
+        var perDay: [Date: Int] = [:]
+        var streak = 0
+        var longestStreak = 0
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                PageHeader(icon: "chart.bar.fill", title: "Stats", subtitle: "Your dictation at a glance.")
+            VStack(alignment: .leading, spacing: 18) {
+                PageHeader(icon: "chart.bar.fill", title: "Stats", subtitle: "Your dictation at a glance — all of it stays on this Mac.")
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 16)], spacing: 16) {
-                    StatCard(title: "Dictations", value: "\(stats.dictations)", icon: "waveform", tint: MurmurTheme.accent)
-                    StatCard(title: "Words dictated", value: "\(stats.wordsDictated)", icon: "text.word.spacing", tint: .blue)
-                    StatCard(title: "Avg words / dictation", value: "\(stats.avgWords)", icon: "chart.bar", tint: .teal)
-                    StatCard(title: "Dictations this week", value: "\(stats.thisWeek)", icon: "calendar", tint: .green)
-                    StatCard(title: "Clips captured", value: "\(stats.clips)", icon: "doc.on.clipboard", tint: .mint)
-                    StatCard(title: "Pinned", value: "\(stats.pinned)", icon: "pin.fill", tint: .orange)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 14)], spacing: 14) {
+                    StatCard(
+                        label: "Total words dictated",
+                        value: stats.wordsDictated.formatted(),
+                        detail: essayLine
+                    )
+                    StatCard(
+                        label: "Dictations",
+                        value: "\(stats.dictations)",
+                        detail: "≈ \(stats.avgWords) words each"
+                    )
+                    StatCard(
+                        label: "This week",
+                        value: "\(stats.thisWeek)",
+                        detail: "\(stats.clips) clips captured · \(stats.pinned) pinned"
+                    )
+                }
+
+                MurmurCard {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(streakTitle)
+                                .font(.system(size: 24, weight: .bold, design: .rounded))
+                            Spacer()
+                            StatLabel(text: "Longest streak | \(stats.longestStreak) days")
+                        }
+                        ActivityHeatmap(perDay: stats.perDay)
+                        HStack(spacing: 6) {
+                            Spacer()
+                            StatLabel(text: "More")
+                            ForEach([1, 2, 4, 0], id: \.self) { level in
+                                RoundedRectangle(cornerRadius: 2.5)
+                                    .fill(ActivityHeatmap.color(for: level))
+                                    .frame(width: 10, height: 10)
+                            }
+                            StatLabel(text: "Less")
+                        }
+                    }
                 }
             }
             .padding(24)
@@ -459,11 +515,26 @@ struct StatsView: View {
         }
     }
 
+    private var streakTitle: String {
+        stats.streak == 1 ? "1 day streak" : "\(stats.streak) day streak"
+    }
+
+    /// The fun, human equivalence — a college essay is ~650 words.
+    private var essayLine: String {
+        let essays = stats.wordsDictated / 650
+        switch essays {
+        case 0: return "Your words add up here."
+        case 1: return "You've spoken a college essay!"
+        default: return "You've spoken \(essays) college essays!"
+        }
+    }
+
     private func compute() {
         guard let store else { return }
         let all = (try? store.items(limit: 5000)) ?? []
         var s = Stats()
         s.clips = all.count
+        let calendar = Calendar.current
         let weekAgo = Date().addingTimeInterval(-7 * 24 * 3600)
         for item in all {
             if item.isPinned { s.pinned += 1 }
@@ -471,43 +542,79 @@ struct StatsView: View {
                 s.dictations += 1
                 s.wordsDictated += wordCount(item.textContent)
                 if item.createdAt >= weekAgo { s.thisWeek += 1 }
+                s.perDay[calendar.startOfDay(for: item.createdAt), default: 0] += 1
             }
         }
         s.avgWords = s.dictations > 0 ? s.wordsDictated / s.dictations : 0
+
+        // Current streak: consecutive days with a dictation, ending today or
+        // yesterday (today shouldn't break the streak before you've spoken).
+        let today = calendar.startOfDay(for: Date())
+        var day = s.perDay[today] != nil
+            ? today
+            : calendar.date(byAdding: .day, value: -1, to: today)!
+        while s.perDay[day] ?? 0 > 0 {
+            s.streak += 1
+            day = calendar.date(byAdding: .day, value: -1, to: day)!
+        }
+        // Longest streak across history.
+        var run = 0
+        var longest = 0
+        if let first = s.perDay.keys.min() {
+            var cursor = first
+            while cursor <= today {
+                if s.perDay[cursor] ?? 0 > 0 {
+                    run += 1
+                    longest = max(longest, run)
+                } else {
+                    run = 0
+                }
+                cursor = calendar.date(byAdding: .day, value: 1, to: cursor)!
+            }
+        }
+        s.longestStreak = longest
         stats = s
     }
 }
 
-private struct StatCard: View {
-    let title: String
-    let value: String
-    let icon: String
-    let tint: Color
+/// GitHub-style activity grid: one column per week, one cell per day,
+/// intensity = dictations that day.
+private struct ActivityHeatmap: View {
+    let perDay: [Date: Int]
+    private static let weeks = 20
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 32, height: 32)
-                .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            Text(value)
-                .font(.system(size: 32, weight: .bold, design: .rounded))
-                .contentTransition(.numericText())
-            Text(title)
-                .font(.callout)
-                .foregroundStyle(.secondary)
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        HStack(alignment: .top, spacing: 3) {
+            ForEach(0..<Self.weeks, id: \.self) { week in
+                VStack(spacing: 3) {
+                    ForEach(0..<7, id: \.self) { dayRow in
+                        let daysAgo = (Self.weeks - 1 - week) * 7 + (6 - dayRow)
+                        let day = calendar.date(byAdding: .day, value: -daysAgo, to: today)!
+                        RoundedRectangle(cornerRadius: 2.5)
+                            .fill(Self.color(for: perDay[day] ?? 0))
+                            .frame(height: 12)
+                            .frame(maxWidth: .infinity)
+                            .help(dayHelp(day, count: perDay[day] ?? 0))
+                    }
+                }
+            }
         }
-        .frame(maxWidth: .infinity, minHeight: 124, alignment: .leading)
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(.background.secondary)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(tint.opacity(0.16), lineWidth: 1)
-        )
+    }
+
+    static func color(for count: Int) -> Color {
+        switch count {
+        case 0: .primary.opacity(0.06)
+        case 1: MurmurTheme.accentSoft.opacity(0.45)
+        case 2...3: MurmurTheme.accentSoft
+        default: MurmurTheme.accent
+        }
+    }
+
+    private func dayHelp(_ day: Date, count: Int) -> String {
+        let formatted = day.formatted(.dateTime.month().day())
+        return count == 1 ? "\(formatted) — 1 dictation" : "\(formatted) — \(count) dictations"
     }
 }
 
