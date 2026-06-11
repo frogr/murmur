@@ -135,6 +135,11 @@ private struct LiveRecordingView: View {
                         .font(.title3.monospacedDigit().weight(.semibold))
                         .foregroundStyle(MurmurTheme.accent)
                 }
+                if let note = recorder.captureNote {
+                    Label(note, systemImage: note.hasPrefix("Capturing") ? "checkmark.circle" : "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(note.hasPrefix("Capturing") ? .green : .orange)
+                }
                 if !recorder.liveTranscript.isEmpty {
                     ScrollView {
                         Text(recorder.liveTranscript)

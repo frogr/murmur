@@ -28,6 +28,8 @@
 	<string>Murmur records your voice while you hold the dictation hotkey so it can transcribe what you say.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Murmur can use Apple speech recognition to transcribe your dictation on-device.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Murmur captures system audio during meeting recordings so it can transcribe calls and videos (Zoom, Google Meet, browser) — not just your microphone.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSHighResolutionCapable</key>

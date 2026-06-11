@@ -22,11 +22,15 @@ final class MeetingRecorder: ObservableObject {
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var level: Float = 0
     @Published var errorMessage: String?
+    /// What's being captured this session (mic only vs. mic + system audio).
+    @Published private(set) var captureNote: String?
 
     /// Called with the saved meeting so the UI can select it.
     var onSaved: ((Meeting) -> Void)?
 
     private let capture = AudioCapture()
+    private let systemCapture = SystemAudioCapture()
+    private var systemActive = false
     private let transcriber: WhisperKitTranscriber
     private let engineProvider: () async -> (any LLMEngine)?
     private let store: MeetingStore
@@ -62,8 +66,10 @@ final class MeetingRecorder: ObservableObject {
         liveTranscript = ""
         cursor = 0
         errorMessage = nil
+        captureNote = nil
+        systemActive = false
         capture.levelHandler = { [weak self] level in
-            Task { @MainActor in self?.level = level }
+            Task { @MainActor in self?.level = max(self?.level ?? 0, level) }
         }
         do {
             try capture.start()
@@ -73,6 +79,10 @@ final class MeetingRecorder: ObservableObject {
         }
         startedAt = Date()
         state = .recording
+        // Also capture system audio (Zoom, Meet, browser video) so the whole
+        // conversation is transcribed — not just the mic. Falls back to mic
+        // only if Screen Recording isn't granted.
+        startSystemCapture()
         // Make sure the ASR model is warm.
         Task.detached(priority: .utility) { [transcriber] in try? await transcriber.prepare() }
         startTimers()
@@ -82,9 +92,55 @@ final class MeetingRecorder: ObservableObject {
     func stop() {
         guard state == .recording else { return }
         stopTimers()
-        let recording = capture.stop()
+        let micSamples = capture.stop().samples
         state = .processing
-        Task { await finish(recording: recording) }
+        Task { await finish(micSamples: micSamples) }
+    }
+
+    /// Starts ScreenCaptureKit system-audio capture in the background; on
+    /// permission failure, records mic-only and tells the user how to enable
+    /// call/video audio.
+    private func startSystemCapture() {
+        if !ScreenRecordingPermission.isGranted {
+            // Trigger the system prompt now so it's granted for next time.
+            _ = ScreenRecordingPermission.request()
+        }
+        systemCapture.levelHandler = { [weak self] level in
+            Task { @MainActor in self?.level = max(self?.level ?? 0, level) }
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.systemCapture.start()
+                self.systemActive = true
+                self.captureNote = "Capturing your mic + system audio (calls, video)."
+            } catch CaptureError.screenRecordingDenied {
+                self.systemActive = false
+                self.captureNote = "Mic only. Enable Screen Recording in System Settings to also transcribe call/video audio."
+            } catch {
+                self.systemActive = false
+                self.captureNote = "Mic only — system audio unavailable (\(error.localizedDescription))."
+            }
+        }
+    }
+
+    /// Mixes mic and system samples to the longer length, clamping to avoid
+    /// clipping. Either array may be empty.
+    static func mix(_ a: [Float], _ b: [Float]) -> [Float] {
+        if a.isEmpty { return b }
+        if b.isEmpty { return a }
+        let n = max(a.count, b.count)
+        var out = [Float](repeating: 0, count: n)
+        for i in 0..<a.count { out[i] += a[i] }
+        for i in 0..<b.count { out[i] += b[i] }
+        for i in 0..<n { out[i] = max(-1, min(1, out[i])) }
+        return out
+    }
+
+    private func combinedSnapshot() -> [Float] {
+        let mic = capture.snapshotSamples()
+        guard systemActive else { return mic }
+        return Self.mix(mic, systemCapture.snapshotSamples())
     }
 
     // MARK: - Live transcription
@@ -113,7 +169,7 @@ final class MeetingRecorder: ObservableObject {
         transcribing = true
         defer { transcribing = false }
 
-        let all = capture.snapshotSamples()
+        let all = combinedSnapshot()
         let newCount = all.count - cursor
         let minSamples = Int(AudioCapture.targetSampleRate * 8)
         guard newCount >= minSamples else { return }
@@ -142,10 +198,14 @@ final class MeetingRecorder: ObservableObject {
 
     // MARK: - Finish
 
-    private func finish(recording: AudioCapture.Recording) async {
+    private func finish(micSamples: [Float]) async {
+        let systemSamples = systemActive ? await systemCapture.stop() : []
+        systemActive = false
+        let full = Self.mix(micSamples, systemSamples)
+
         // Transcribe whatever audio came after the last live pass.
-        if recording.samples.count > cursor {
-            let tail = Array(recording.samples[cursor...])
+        if full.count > cursor {
+            let tail = Array(full[cursor...])
             if tail.count > Int(AudioCapture.targetSampleRate * 0.5),
                let result = try? await transcriber.transcribe(
                    samples: tail, sampleRate: AudioCapture.targetSampleRate

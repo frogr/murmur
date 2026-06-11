@@ -141,4 +141,5 @@ public enum CaptureError: Error, Equatable {
     case noInputDevice
     case formatUnsupported
     case deviceSelectionFailed(OSStatus)
+    case screenRecordingDenied
 }
