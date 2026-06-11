@@ -18,7 +18,7 @@ SWIFT_FLAGS := -Xswiftc -vfsoverlay -Xswiftc $(CLT_VFS) \
 	-Xbuild-tools-swiftc -vfsoverlay -Xbuild-tools-swiftc $(CLT_VFS)
 endif
 
-.PHONY: build debug test run clean deps setup-signing
+.PHONY: build debug test run clean deps setup-signing dmg
 
 ## One-time: create a stable signing identity so Accessibility/mic grants
 ## survive rebuilds (otherwise ad-hoc signing breaks them every build).
@@ -45,6 +45,12 @@ test: deps
 		echo "==> swift test ($$pkg)"; \
 		swift test --package-path $$pkg $(SWIFT_FLAGS) || exit 1; \
 	done
+
+## Package the built .app into a distributable build/Murmur.dmg.
+## Set DEVID_APP + NOTARY_PROFILE for a signed, notarized image (see
+## docs/DISTRIBUTION.md).
+dmg: build
+	./scripts/make-dmg.sh
 
 ## Build and launch the app
 run: build
