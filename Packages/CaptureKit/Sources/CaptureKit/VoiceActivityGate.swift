@@ -77,6 +77,58 @@ public enum VoiceActivityGate {
         return out
     }
 
+    /// Contiguous sample ranges that contain audible audio, padded by the
+    /// lookback/hangover margins, with nearby regions merged. Long-form
+    /// transcription decodes these regions individually: Whisper's no-speech
+    /// check skips an entire 30s window when it *starts* with silence (losing
+    /// any speech later in the window), and decoding silence is where
+    /// hallucinations come from — so neither silence nor the skip ever
+    /// reaches the decoder.
+    public static func voicedRegions(
+        _ samples: [Float], sampleRate: Double, parameters p: Parameters = Parameters(),
+        mergeGapSeconds: Double = 1.0, minRegionSeconds: Double = 0.3
+    ) -> [Range<Int>] {
+        let frameLen = max(1, Int(p.frameMS * sampleRate / 1000))
+        let frameCount = samples.count / frameLen
+        guard frameCount > 0 else { return [] }
+
+        var rms = [Float](repeating: 0, count: frameCount)
+        samples.withUnsafeBufferPointer { buf in
+            for f in 0..<frameCount {
+                vDSP_rmsqv(buf.baseAddress! + f * frameLen, 1, &rms[f], vDSP_Length(frameLen))
+            }
+        }
+
+        let lead = Int(p.lookbackMS / p.frameMS)
+        let tail = Int(p.hangoverMS / p.frameMS)
+        var regions: [Range<Int>] = []
+        var start: Int?
+        for f in 0..<frameCount {
+            if rms[f] > p.absoluteFloorRMS {
+                if start == nil { start = max(0, f - lead) }
+            } else if let s = start, f - tail > 0, rms[(max(0, f - tail))..<f].allSatisfy({ $0 <= p.absoluteFloorRMS }) {
+                regions.append(s..<f)
+                start = nil
+            }
+        }
+        if let s = start { regions.append(s..<frameCount) }
+
+        // Merge regions separated by short gaps, then drop blips.
+        let mergeGap = Int(mergeGapSeconds * 1000 / p.frameMS)
+        var merged: [Range<Int>] = []
+        for region in regions {
+            if let last = merged.last, region.lowerBound - last.upperBound <= mergeGap {
+                merged[merged.count - 1] = last.lowerBound..<region.upperBound
+            } else {
+                merged.append(region)
+            }
+        }
+        let minFrames = Int(minRegionSeconds * 1000 / p.frameMS)
+        return merged
+            .filter { $0.count >= minFrames }
+            .map { ($0.lowerBound * frameLen)..<min(samples.count, $0.upperBound * frameLen) }
+    }
+
     /// A frame-aligned index at the quietest stretch within the trailing
     /// `searchSeconds` of `samples` — a natural pause to split a long buffer
     /// at, so incremental transcription never cuts mid-word. Returns

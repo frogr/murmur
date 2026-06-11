@@ -36,6 +36,20 @@ struct EchoCancellerStreamTests {
         10 * log10f(max(energy(mic), 1e-12) / max(energy(cleaned), 1e-12))
     }
 
+    @Test func locksDelayWhenReferenceStartsSilent() {
+        // Meetings usually open with the user talking: reference silent up
+        // front. The estimator must anchor its window where the reference
+        // has energy, not blindly at the start (where it found zero
+        // correlation and never locked).
+        let silence = [Float](repeating: 0, count: Int(6 * Self.sr))
+        let voice = Self.noise(Int(5 * Self.sr), seed: 17)
+        let ref = silence + voice + silence
+        let mic = Self.echo(of: ref, delay: 900)
+        let found = EchoCanceller.estimateDelay(mic: mic, reference: ref, lags: 0...3200)
+        #expect(found != nil)
+        if let found { #expect(abs(found - 900) < 8) }
+    }
+
     @Test func estimatesNegativeDelay() {
         // Echo *leads* the reference slice (caller's alignment overshot):
         // mic[n] echoes reference[n + 1600], i.e. delay = -1600.

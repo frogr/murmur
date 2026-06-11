@@ -88,13 +88,37 @@ public enum EchoCanceller {
         let window = min(mic.count - maxAbs, reference.count - maxAbs, Int(48_000))
         guard window > 1_000 else { return lags.contains(0) ? 0 : nil }
 
+        // Anchor the correlation window where the reference actually has
+        // energy. Correlating the buffer start blindly fails whenever the
+        // meeting opens with the mic side talking — silent reference there
+        // means zero correlation and no lock, leaving the whole chunk
+        // uncancelled and unarbitrated.
+        var anchor = 0
+        if reference.count > window {
+            let step = 4_000
+            var bestEnergy: Float = -1
+            var position = 0
+            let anchorLimit = min(
+                reference.count - window,
+                max(0, mic.count - window - max(0, lags.upperBound))
+            )
+            while position <= anchorLimit {
+                var e: Float = 0
+                reference.withUnsafeBufferPointer { buf in
+                    vDSP_svesq(buf.baseAddress! + position, 1, &e, vDSP_Length(window))
+                }
+                if e > bestEnergy { bestEnergy = e; anchor = position }
+                position += step
+            }
+        }
+
         var bestLag = 0
         var bestScore: Float = 0
         mic.withUnsafeBufferPointer { micPtr in
             reference.withUnsafeBufferPointer { refPtr in
                 for lag in lags {
-                    let micStart = max(lag, 0)
-                    let refStart = max(-lag, 0)
+                    let micStart = anchor + max(lag, 0)
+                    let refStart = anchor + max(-lag, 0)
                     guard micStart + window <= mic.count,
                           refStart + window <= reference.count else { continue }
                     var dot: Float = 0
@@ -114,8 +138,10 @@ public enum EchoCanceller {
 
         // Confidence: normalized correlation at the best lag. Low confidence
         // ⇒ no clear echo ⇒ don't cancel.
-        let micStart = max(bestLag, 0)
-        let refStart = max(-bestLag, 0)
+        let micStart = anchor + max(bestLag, 0)
+        let refStart = anchor + max(-bestLag, 0)
+        guard micStart + window <= mic.count, refStart + window <= reference.count
+        else { return nil }
         let micEnergy = energy(Array(mic[micStart..<micStart + window]))
         let refEnergy = energy(Array(reference[refStart..<refStart + window]))
         guard micEnergy > 0, refEnergy > 0 else { return nil }

@@ -76,4 +76,36 @@ struct VoiceActivityGateTests {
         let samples = Self.loudVoice(Int(0.05 * Self.sr))
         #expect(VoiceActivityGate.quietestCut(in: samples, sampleRate: Self.sr) == samples.count)
     }
+
+    @Test func voicedRegionsFindSpeechAfterLeadingSilence() {
+        let silence = [Float](repeating: 0, count: Int(6 * Self.sr))
+        let voice = Self.loudVoice(Int(4 * Self.sr))
+        let samples = silence + voice + silence
+        let regions = VoiceActivityGate.voicedRegions(samples, sampleRate: Self.sr)
+        #expect(regions.count == 1)
+        if let region = regions.first {
+            // Region covers the voice (with padding slack under half a second).
+            #expect(abs(region.lowerBound - silence.count) < Int(0.5 * Self.sr))
+            #expect(abs(region.upperBound - (silence.count + voice.count)) < Int(0.5 * Self.sr))
+        }
+    }
+
+    @Test func voicedRegionsMergeShortGaps() {
+        let voice = Self.loudVoice(Int(2 * Self.sr))
+        let shortGap = [Float](repeating: 0, count: Int(0.5 * Self.sr))
+        let samples = voice + shortGap + voice
+        #expect(VoiceActivityGate.voicedRegions(samples, sampleRate: Self.sr).count == 1)
+    }
+
+    @Test func voicedRegionsSplitLongGaps() {
+        let voice = Self.loudVoice(Int(2 * Self.sr))
+        let longGap = [Float](repeating: 0, count: Int(3 * Self.sr))
+        let samples = voice + longGap + voice
+        #expect(VoiceActivityGate.voicedRegions(samples, sampleRate: Self.sr).count == 2)
+    }
+
+    @Test func voicedRegionsEmptyForSilence() {
+        let silence = [Float](repeating: 0, count: Int(5 * Self.sr))
+        #expect(VoiceActivityGate.voicedRegions(silence, sampleRate: Self.sr).isEmpty)
+    }
 }

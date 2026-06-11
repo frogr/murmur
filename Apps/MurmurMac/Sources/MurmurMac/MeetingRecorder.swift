@@ -279,44 +279,52 @@ final class MeetingRecorder: ObservableObject {
         echoCheck: (preEC: [Float], reference: [Float], delay: Int?)? = nil
     ) async -> [SpeakerTurn] {
         let sr = Self.sampleRate
-        do {
-            let segments = try await transcriber.transcribeSegments(
-                samples: samples, sampleRate: sr
-            )
-            var turns: [SpeakerTurn] = []
-            for segment in segments {
-                if TranscriptSanitizer.isLikelyHallucination(segment.text) { continue }
-                if let check = echoCheck, let delay = check.delay {
-                    let range = Int(segment.start * sr)..<Int(segment.end * sr)
-                    let preEC = check.preEC
-                    let reference = check.reference
-                    let correlation = await Task.detached(priority: .userInitiated) {
-                        EchoCanceller.echoCorrelation(
-                            mic: preEC, reference: reference, range: range, delay: delay
-                        )
-                    }.value
-                    if correlation >= Self.echoCorrelationThreshold {
-                        log.info("dropped echo segment (corr \(correlation, format: .fixed(precision: 2), privacy: .public))")
-                        continue
+        var turns: [SpeakerTurn] = []
+        // Decode voiced regions only. A decode window that *starts* with
+        // silence gets skipped whole by Whisper's no-speech check — losing
+        // any speech later in it (sparse "Them" channels lost entire
+        // windows) — and decoding silence is where hallucinations come from.
+        for region in VoiceActivityGate.voicedRegions(samples, sampleRate: sr) {
+            do {
+                let segments = try await transcriber.transcribeSegments(
+                    samples: Array(samples[region]), sampleRate: sr
+                )
+                let regionStart = TimeInterval(region.lowerBound) / sr
+                for segment in segments {
+                    if TranscriptSanitizer.isLikelyHallucination(segment.text) { continue }
+                    if let check = echoCheck, let delay = check.delay {
+                        let lo = region.lowerBound + Int(segment.start * sr)
+                        let hi = region.lowerBound + Int(segment.end * sr)
+                        let preEC = check.preEC
+                        let reference = check.reference
+                        let correlation = await Task.detached(priority: .userInitiated) {
+                            EchoCanceller.echoCorrelation(
+                                mic: preEC, reference: reference, range: lo..<hi, delay: delay
+                            )
+                        }.value
+                        if correlation >= Self.echoCorrelationThreshold {
+                            log.info("dropped echo segment (corr \(correlation, format: .fixed(precision: 2), privacy: .public))")
+                            continue
+                        }
                     }
+                    turns.append(SpeakerTurn(
+                        speaker: speaker,
+                        start: baseTime + regionStart + segment.start,
+                        end: baseTime + regionStart + segment.end,
+                        text: segment.text
+                    ))
                 }
-                turns.append(SpeakerTurn(
-                    speaker: speaker,
-                    start: baseTime + segment.start,
-                    end: baseTime + segment.end,
-                    text: segment.text
-                ))
+            } catch TranscriberError.audioTooShort {
+                continue
+            } catch TranscriberError.modelNotDownloaded {
+                errorMessage = "No transcription model downloaded. Open Settings → Transcription model."
+                return turns
+            } catch {
+                log.error("transcribe failed: \(error, privacy: .public)")
+                continue
             }
-            return turns
-        } catch TranscriberError.audioTooShort {
-            return []
-        } catch TranscriberError.modelNotDownloaded {
-            errorMessage = "No transcription model downloaded. Open Settings → Transcription model."
-            return []
-        } catch {
-            log.error("transcribe failed: \(error, privacy: .public)")
-            return []
         }
+        return turns
     }
 
     // MARK: - Finish: full-quality pass

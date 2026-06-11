@@ -157,6 +157,124 @@ if cleanHits >= dirtyHits, dirtyHits > 0 {
 }
 if voiceWER > 0.34 { print("  ✗ voice not preserved through cancellation"); failures += 1 }
 
+// 3. Meeting attribution ----------------------------------------------------
+// Mirrors the meeting recorder's final pass: stream echo cancellation,
+// timestamped per-channel decode, waveform echo arbitration, dedup,
+// interleave — scored on whether words land on the right speaker.
+print("── Meeting attribution (Me vs Them) ──")
+let meAText = "i think we should focus on the quarterly numbers first"
+let themTalkText = "the marketing campaign exceeded all of our expectations this month"
+let meBText = "great then let us finalize the budget on friday"
+let meKeywords = ["quarterly", "numbers", "finalize", "budget", "friday"]
+let themKeywords = ["marketing", "campaign", "exceeded", "expectations"]
+
+let meA = try synthesize(meAText)
+let themVoice = try synthesize(themTalkText, voice: "Daniel")
+let meB = try synthesize(meBText)
+
+let sr = 16_000
+let gapSamples = [Float](repeating: 0, count: sr)
+// System channel: silent while I speak, then the remote voice.
+var sysChan = [Float](repeating: 0, count: meA.count + gapSamples.count) + themVoice
+// Mic channel: my voice, then the speakers' echo of the remote voice
+// (attenuated + delayed), then me again.
+var micChan = meA + gapSamples
+micChan += mix(
+    voice: [Float](repeating: 0, count: themVoice.count),
+    bleed: themVoice, gain: 0.5, delay: 900
+)
+micChan += gapSamples + meB
+let total = max(micChan.count, sysChan.count)
+micChan += [Float](repeating: 0, count: total - micChan.count)
+sysChan += [Float](repeating: 0, count: total - sysChan.count)
+
+var meetingParams = EchoCanceller.Parameters()
+meetingParams.maxDelaySeconds = 0.2
+let meetingStream = EchoCancellerStream(parameters: meetingParams)
+let cleanedMic = meetingStream.process(
+    mic: micChan, reference: sysChan, sampleRate: Double(sr)
+)
+print("  echo delay locked: \(meetingStream.lockedDelay.map(String.init) ?? "nil") (true 900)")
+
+// Mirrors MeetingRecorder.transcribeTurns: voiced-region decode + stock
+// hallucination filter + waveform echo arbitration.
+func decodeTurns(
+    _ samples: [Float], speaker: String,
+    arbitration: (preEC: [Float], reference: [Float], delay: Int)? = nil
+) async throws -> [SpeakerTurn] {
+    var out: [SpeakerTurn] = []
+    for region in VoiceActivityGate.voicedRegions(samples, sampleRate: 16_000) {
+        let segments = try await transcriber.transcribeSegments(
+            samples: Array(samples[region]), sampleRate: 16_000
+        )
+        let base = Double(region.lowerBound) / 16_000
+        for segment in segments {
+            if TranscriptSanitizer.isLikelyHallucination(segment.text) { continue }
+            if let arb = arbitration {
+                let lo = region.lowerBound + Int(segment.start * 16_000)
+                let hi = region.lowerBound + Int(segment.end * 16_000)
+                let corr = EchoCanceller.echoCorrelation(
+                    mic: arb.preEC, reference: arb.reference, range: lo..<hi, delay: arb.delay
+                )
+                if corr >= 0.45 { continue }
+            }
+            out.append(SpeakerTurn(
+                speaker: speaker, start: base + segment.start,
+                end: base + segment.end, text: segment.text
+            ))
+        }
+    }
+    return out
+}
+
+var meetingEvents: [SpeakerTurn] = []
+let gatedMic = VoiceActivityGate.gate(cleanedMic, sampleRate: Double(sr))
+if let delay = meetingStream.lockedDelay {
+    meetingEvents += try await decodeTurns(
+        gatedMic, speaker: "Me", arbitration: (micChan, sysChan, delay)
+    )
+} else {
+    meetingEvents += try await decodeTurns(gatedMic, speaker: "Me")
+}
+meetingEvents += try await decodeTurns(sysChan, speaker: "Them")
+let meetingTurns = SpeakerTurn.interleave(SpeakerTurn.dropEchoDuplicates(meetingEvents))
+for line in SpeakerTurn.renderTranscript(meetingTurns).split(separator: "\n") {
+    print("  \(line)")
+}
+let meSide = meetingTurns.filter { $0.speaker == "Me" }.map(\.text).joined(separator: " ")
+let themSide = meetingTurns.filter { $0.speaker == "Them" }.map(\.text).joined(separator: " ")
+let echoLeak = keywordHits(themKeywords, in: meSide)
+let meHits = keywordHits(meKeywords, in: meSide)
+let themHits = keywordHits(themKeywords, in: themSide)
+print("  them→Me echo leakage : \(echoLeak)/\(themKeywords.count) (want 0)")
+print("  my words on Me       : \(meHits)/\(meKeywords.count)")
+print("  their words on Them  : \(themHits)/\(themKeywords.count)")
+if echoLeak > 0 { print("  ✗ remote speech attributed to Me"); failures += 1 }
+if meHits < meKeywords.count - 1 { print("  ✗ user speech lost from Me"); failures += 1 }
+if themHits < themKeywords.count - 1 { print("  ✗ remote speech lost from Them"); failures += 1 }
 print()
-if failures == 0 { print("PASS — accurate and rejecting bleed"); exit(0) }
+
+// 4. Latency ----------------------------------------------------------------
+print("── Latency (decode time vs audio length) ──")
+var latencyClip: [Float] = []
+let latencySource = try synthesize(sentences.joined(separator: ". "))
+while Double(latencyClip.count) / Double(sr) < 60 {
+    latencyClip += latencySource + gapSamples
+}
+for seconds in [5.0, 15.0, 60.0] {
+    let clip = Array(latencyClip.prefix(Int(seconds * Double(sr))))
+    let started = Date()
+    _ = try await transcriber.transcribe(samples: clip, sampleRate: Double(sr))
+    let took = Date().timeIntervalSince(started)
+    print(String(
+        format: "  %4.0fs audio → %5.2fs decode (%.2fx real-time)",
+        seconds, took, took / seconds
+    ))
+    if took > seconds * 0.5 {
+        print("  ✗ decode slower than 0.5x real-time"); failures += 1
+    }
+}
+
+print()
+if failures == 0 { print("PASS — accurate, attributing speakers, rejecting bleed, fast"); exit(0) }
 print("FAIL — \(failures) check(s) below bar"); exit(1)
