@@ -479,9 +479,10 @@ struct NotchView: View {
     }
 
     /// Shared surface for the active (recording/transcribing) states: frosted
-    /// fill, soft hairline, gentle brand glow. One shape for both the one-row
-    /// pill and the two-row card — at single-row height the 27pt radius IS a
-    /// capsule, so growing taller morphs smoothly instead of switching shapes.
+    /// fill, soft hairline, neutral depth (no colored glow). One shape for
+    /// both the one-row pill and the two-row card — at single-row height the
+    /// 27pt radius IS a capsule, so growing taller morphs smoothly instead of
+    /// switching shapes.
     private var activeSurface: some View {
         RoundedRectangle(cornerRadius: 27, style: .continuous)
             .fill(.ultraThinMaterial)
@@ -489,7 +490,7 @@ struct NotchView: View {
                 RoundedRectangle(cornerRadius: 27, style: .continuous)
                     .strokeBorder(.white.opacity(0.10), lineWidth: 0.75)
             )
-            .shadow(color: MurmurTheme.accent.opacity(0.16), radius: 15, y: 4)
+            .shadow(color: .black.opacity(0.28), radius: 14, y: 5)
     }
 
     @State private var justCopied = false
@@ -647,14 +648,13 @@ struct StopButton: View {
         Button(action: action) {
             ZStack {
                 Circle()
-                    .fill(MurmurTheme.brandGradient)
+                    .fill(MurmurTheme.accent)
                     .frame(width: 26, height: 26)
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(.white)
                     .frame(width: 9, height: 9)
             }
             .scaleEffect(hovering ? 1.08 : 1)
-            .shadow(color: MurmurTheme.accent.opacity(0.45), radius: 6, y: 2)
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -743,7 +743,7 @@ struct IdlePill: View {
         HStack(spacing: 5 + 2 * t) {
             ZStack {
                 Circle()
-                    .fill(MurmurTheme.brandGradient)
+                    .fill(MurmurTheme.accent)
                     .frame(width: 16 + 6 * t, height: 16 + 6 * t)
                 Image(systemName: "mic.fill")
                     .font(.system(size: 8 + 3 * t, weight: .bold))
@@ -770,9 +770,9 @@ struct IdlePill: View {
         .frame(height: 22 + 12 * t)
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(
-            Capsule().strokeBorder(MurmurTheme.brandGradient, lineWidth: 0.75 + 0.5 * t)
-                .opacity(0.4 + 0.4 * t)
+            Capsule().strokeBorder(MurmurTheme.accent, lineWidth: 0.75)
+                .opacity(0.35 + 0.35 * t)
         )
-        .shadow(color: MurmurTheme.accent.opacity(0.4 * t), radius: 12, y: 3)
+        .shadow(color: .black.opacity(0.18 * t), radius: 8, y: 3)
     }
 }

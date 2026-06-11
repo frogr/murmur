@@ -88,12 +88,11 @@ struct MeetingsView: View {
             .padding(.vertical, 9)
             .foregroundStyle(.white)
             .background(
-                Capsule().fill(recorder.isRecording ? AnyShapeStyle(Color.red.gradient) : AnyShapeStyle(MurmurTheme.brandGradient))
+                Capsule().fill(recorder.isRecording ? Color.red : MurmurTheme.accent)
             )
         }
         .buttonStyle(.plain)
         .disabled(recorder.state == .processing)
-        .shadow(color: (recorder.isRecording ? Color.red : MurmurTheme.accent).opacity(0.35), radius: 8, y: 3)
     }
 
     private var emptyState: some View {
@@ -128,15 +127,19 @@ private struct LiveRecordingView: View {
                             .frame(maxWidth: 160)
                     } else {
                         ProgressView().controlSize(.small)
-                        Text("Transcribing & summarizing…")
+                        // The full-quality pass reports its step so a long
+                        // meeting never looks frozen while it processes.
+                        Text(recorder.processingStep ?? "Processing…")
                             .font(.callout.weight(.semibold))
+                            .contentTransition(.opacity)
+                            .animation(.easeInOut(duration: 0.2), value: recorder.processingStep)
                     }
                     Spacer()
                     Text(timeString(recorder.elapsed))
                         .font(.title3.monospacedDigit().weight(.semibold))
                         .foregroundStyle(MurmurTheme.accent)
                 }
-                if let note = recorder.captureNote {
+                if let note = recorder.captureNote, recorder.state == .recording {
                     Label(note, systemImage: note.hasPrefix("Capturing") ? "checkmark.circle" : "info.circle")
                         .font(.caption)
                         .foregroundStyle(note.hasPrefix("Capturing") ? .green : .orange)
@@ -156,6 +159,11 @@ private struct LiveRecordingView: View {
                         .onChange(of: recorder.liveTurns.count) { _, count in
                             withAnimation { proxy.scrollTo(count - 1, anchor: .bottom) }
                         }
+                    }
+                    if recorder.state == .recording {
+                        Text("Live preview — the saved transcript is rebuilt at full quality when you stop.")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
                     }
                 } else if recorder.state == .recording {
                     Text("Listening… transcript appears every few seconds.")

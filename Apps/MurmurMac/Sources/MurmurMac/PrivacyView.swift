@@ -98,7 +98,7 @@ struct PrivacyView: View {
         }
         .padding(22)
         .background(MurmurTheme.brandGradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: MurmurTheme.accent.opacity(0.35), radius: 16, y: 6)
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
     }
 
     private func guaranteeCard(_ g: (icon: String, title: String, detail: String)) -> some View {

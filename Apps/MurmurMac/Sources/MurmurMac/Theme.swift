@@ -97,11 +97,13 @@ struct PageHeader: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
-                .background(MurmurTheme.brandGradient, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .shadow(color: MurmurTheme.accent.opacity(0.35), radius: 8, y: 3)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(MurmurTheme.accent)
+                .frame(width: 36, height: 36)
+                .background(
+                    MurmurTheme.accent.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(.title2, design: .rounded).weight(.bold))
@@ -139,19 +141,18 @@ struct NotchActionButton: View {
             .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
             .background {
                 if prominent {
-                    Capsule().fill(MurmurTheme.brandGradient)
+                    Capsule().fill(MurmurTheme.accent)
                 } else {
                     Capsule().fill(.primary.opacity(hovering ? 0.14 : 0.08))
                 }
             }
             .overlay {
                 if prominent {
-                    Capsule().fill(.white.opacity(hovering ? 0.12 : 0))
+                    Capsule().fill(.white.opacity(hovering ? 0.10 : 0))
                 }
             }
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .shadow(color: prominent ? MurmurTheme.accent.opacity(0.4) : .clear, radius: 6, y: 2)
     }
 }

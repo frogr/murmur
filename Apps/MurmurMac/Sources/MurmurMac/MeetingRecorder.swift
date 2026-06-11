@@ -7,30 +7,34 @@ import TranscribeKit
 /// Drives long-form "meeting" recording.
 ///
 /// The two audio channels are NEVER mixed: the mic is transcribed as "Me" and
-/// the system audio (Zoom, Meet, browser) as "Them". Mixing them — the old
-/// design — turned overlapping speech into garbage and destroyed speaker
-/// identity. Each channel is consumed in chunks cut at natural pauses, the mic
-/// chunk is echo-cancelled against the system stream (so remote voices coming
-/// out of the speakers aren't attributed to "Me"), and the per-channel
-/// timestamped segments are interleaved into speaker turns. On stop, an
-/// on-device LLM writes a summary + action items citing [m:ss] moments.
+/// the system audio (Zoom, Meet, browser) as "Them" — channel separation IS
+/// the speaker attribution. While recording, small chunks are decoded for a
+/// live view; that live transcript is display-only. On stop, both complete
+/// channels are re-transcribed from scratch with full context (no slice
+/// boundaries), the mic echo-cancelled against the system stream with
+/// drift-tracked alignment, echo segments arbitrated out by waveform
+/// correlation, and an on-device LLM writes a summary + action items citing
+/// [m:ss] moments.
 @MainActor
 final class MeetingRecorder: ObservableObject {
     enum State: Equatable {
         case idle
         case recording
-        /// Recording stopped; transcribing the tail and summarizing.
+        /// Recording stopped; building the final transcript + summary.
         case processing
     }
 
     @Published private(set) var state: State = .idle
-    /// Interleaved speaker turns, growing live while recording.
+    /// Interleaved speaker turns, growing live while recording (display-only;
+    /// the saved transcript comes from the full-quality pass on stop).
     @Published private(set) var liveTurns: [SpeakerTurn] = []
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var level: Float = 0
     @Published var errorMessage: String?
     /// What's being captured this session (mic only vs. mic + system audio).
     @Published private(set) var captureNote: String?
+    /// Human-readable step while `state == .processing`.
+    @Published private(set) var processingStep: String?
 
     /// Called with the saved meeting so the UI can select it.
     var onSaved: ((Meeting) -> Void)?
@@ -38,9 +42,8 @@ final class MeetingRecorder: ObservableObject {
     private let capture = AudioCapture()
     private let systemCapture = SystemAudioCapture()
     private var systemActive = false
-    /// Persistent across chunks: the filter stays converged for the whole
-    /// meeting instead of re-learning the room every 10 s (re-convergence is
-    /// where echo leaked into "Me").
+    /// Persistent across live chunks: the filter stays converged for the
+    /// whole meeting instead of re-learning the room every 10 s.
     private var echoStream: EchoCancellerStream?
     private let transcriber: WhisperKitTranscriber
     private let engineProvider: () async -> (any LLMEngine)?
@@ -52,8 +55,15 @@ final class MeetingRecorder: ObservableObject {
     /// Don't transcribe a live chunk below this much audio.
     private static let minLiveChunkSeconds: Double = 8
     private static let sampleRate = AudioCapture.targetSampleRate
+    /// Reference is biased this far early so the true delay is always
+    /// positive (the sample-count alignment has error in both directions).
+    private static let echoBiasSeconds: Double = 0.5
+    /// A mic segment whose pre-EC audio correlates this strongly with the
+    /// delay-aligned system stream is the speakers' audio, not the user —
+    /// regardless of how the ASR (mis)heard it.
+    private static let echoCorrelationThreshold: Float = 0.45
 
-    /// Raw per-channel events; `liveTurns` is their interleaved view.
+    /// Raw per-channel live events; `liveTurns` is their interleaved view.
     private var events: [SpeakerTurn] = []
     private var micCursor = 0
     private var sysCursor = 0
@@ -77,6 +87,14 @@ final class MeetingRecorder: ObservableObject {
 
     var isRecording: Bool { state == .recording }
 
+    private static func makeEchoParameters() -> EchoCanceller.Parameters {
+        var params = EchoCanceller.Parameters()
+        // Covers the deliberate alignment bias plus SCK start-measurement
+        // error and the acoustic path.
+        params.maxDelaySeconds = 2.0
+        return params
+    }
+
     func start() {
         guard state == .idle else { return }
         guard case .granted = MicrophonePermission.status else {
@@ -90,12 +108,9 @@ final class MeetingRecorder: ObservableObject {
         sysStartOffset = 0
         errorMessage = nil
         captureNote = nil
+        processingStep = nil
         systemActive = false
-        var echoParams = EchoCanceller.Parameters()
-        // Covers the deliberate alignment bias (0.5 s, see consumeMic) plus
-        // SCK start-measurement error and the acoustic path.
-        echoParams.maxDelaySeconds = 2.0
-        echoStream = EchoCancellerStream(parameters: echoParams)
+        echoStream = EchoCancellerStream(parameters: Self.makeEchoParameters())
         capture.levelHandler = { [weak self] level in
             Task { @MainActor in self?.level = max(self?.level ?? 0, level) }
         }
@@ -152,7 +167,24 @@ final class MeetingRecorder: ObservableObject {
         }
     }
 
-    // MARK: - Live transcription
+    /// The biased reference slice for mic range [start, start+count): system
+    /// samples mapped onto the mic timeline, zero-padded where the system
+    /// stream hasn't started (or hasn't caught up).
+    private func biasedReference(
+        from sysSamples: [Float], micStart: Int, count: Int
+    ) -> [Float] {
+        let sr = Self.sampleRate
+        let want = micStart - sysStartOffset - Int(sr * Self.echoBiasSeconds)
+        var reference = [Float](repeating: 0, count: max(0, -want))
+        let from = max(0, want)
+        let upTo = min(sysSamples.count, from + max(0, count - reference.count))
+        if from < upTo {
+            reference += sysSamples[from..<upTo]
+        }
+        return reference
+    }
+
+    // MARK: - Live transcription (display-only)
 
     private func startTimers() {
         elapsedTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
@@ -177,40 +209,30 @@ final class MeetingRecorder: ObservableObject {
         guard !transcribing else { return }
         transcribing = true
         defer { transcribing = false }
-        await consumeMic(final: false)
-        await consumeSystem(final: false)
+        await consumeMic()
+        await consumeSystem()
         liveTurns = SpeakerTurn.interleave(SpeakerTurn.dropEchoDuplicates(events))
     }
 
-    /// Transcribes new mic audio as "Me". The chunk is cut at a natural pause
-    /// (never mid-word), and echo-cancelled against the system stream so
-    /// whatever the speakers were playing isn't attributed to the user.
-    private func consumeMic(final: Bool) async {
+    /// Transcribes new mic audio as "Me" for the live view. The chunk is cut
+    /// at a natural pause, echo-cancelled against the system stream, and its
+    /// segments arbitrated against the reference waveform.
+    private func consumeMic() async {
         let sr = Self.sampleRate
         var chunk = capture.snapshotSamples(from: micCursor)
-        let minSamples = Int(sr * (final ? 0.5 : Self.minLiveChunkSeconds))
-        guard chunk.count >= minSamples else { return }
-        if !final {
-            let cut = VoiceActivityGate.quietestCut(in: chunk, sampleRate: sr)
-            guard cut > Int(sr * 2) else { return }
-            chunk = Array(chunk[..<cut])
-        }
+        guard chunk.count >= Int(sr * Self.minLiveChunkSeconds) else { return }
+        let cut = VoiceActivityGate.quietestCut(in: chunk, sampleRate: sr)
+        guard cut > Int(sr * 2) else { return }
+        chunk = Array(chunk[..<cut])
         let chunkStart = micCursor
         micCursor += chunk.count
 
-        // Pre-EC mic and the aligned reference are kept for per-segment echo
-        // arbitration below.
         let preEC = chunk
         var reference: [Float] = []
         if systemActive, let stream = echoStream {
-            // Bias the reference half a second early so the true delay is
-            // always positive (the sample-count alignment has error in both
-            // directions), and zero-pad where the system stream hasn't
-            // started yet — the stream needs contiguous, 1:1-aligned slices.
-            let bias = Int(sr * 0.5)
-            let want = chunkStart - sysStartOffset - bias
-            reference = [Float](repeating: 0, count: max(0, -want))
-            reference += systemCapture.snapshotSamples(from: max(0, want))
+            reference = biasedReference(
+                from: systemCapture.snapshotSamples(), micStart: chunkStart, count: chunk.count
+            )
             // Heavy DSP — keep it off the main actor so the UI never hitches.
             let mic = chunk
             chunk = await Task.detached(priority: .userInitiated) {
@@ -220,66 +242,57 @@ final class MeetingRecorder: ObservableObject {
 
         guard VoiceActivityGate.containsVoice(chunk, sampleRate: sr) else { return }
         let gated = VoiceActivityGate.gate(chunk, sampleRate: sr)
-        await appendSegments(
+        let turns = await transcribeTurns(
             of: gated, speaker: "Me", baseTime: TimeInterval(chunkStart) / sr,
-            echoCheck: (preEC: preEC, reference: reference,
-                        delay: echoStream?.lockedDelay)
+            echoCheck: reference.isEmpty ? nil : (preEC, reference, echoStream?.lockedDelay)
         )
+        events.append(contentsOf: turns)
     }
 
     /// Transcribes new system audio as "Them" on the mic's timeline.
-    private func consumeSystem(final: Bool) async {
+    private func consumeSystem() async {
         guard systemActive else { return }
         let sr = Self.sampleRate
         var chunk = systemCapture.snapshotSamples(from: sysCursor)
-        let minSamples = Int(sr * (final ? 0.5 : Self.minLiveChunkSeconds))
-        guard chunk.count >= minSamples else { return }
-        if !final {
-            let cut = VoiceActivityGate.quietestCut(in: chunk, sampleRate: sr)
-            guard cut > Int(sr * 2) else { return }
-            chunk = Array(chunk[..<cut])
-        }
+        guard chunk.count >= Int(sr * Self.minLiveChunkSeconds) else { return }
+        let cut = VoiceActivityGate.quietestCut(in: chunk, sampleRate: sr)
+        guard cut > Int(sr * 2) else { return }
+        chunk = Array(chunk[..<cut])
         let chunkStart = sysCursor
         sysCursor += chunk.count
 
         // Skip silent stretches outright — transcribing silence is how
         // hallucinated filler ends up in transcripts.
         guard VoiceActivityGate.containsVoice(chunk, sampleRate: sr) else { return }
-        await appendSegments(
+        let turns = await transcribeTurns(
             of: chunk, speaker: "Them",
             baseTime: TimeInterval(sysStartOffset + chunkStart) / sr
         )
+        events.append(contentsOf: turns)
     }
 
-    /// A mic segment whose pre-EC audio correlates this strongly with the
-    /// delay-aligned system stream is the speakers' audio, not the user —
-    /// regardless of how the ASR (mis)heard it.
-    private static let echoCorrelationThreshold: Float = 0.45
-
-    private func appendSegments(
+    /// Transcribes samples into speaker turns, dropping stock hallucinations
+    /// and (when `echoCheck` is provided) segments whose pre-EC waveform
+    /// correlates with the reference — the speakers' audio, not the user.
+    private func transcribeTurns(
         of samples: [Float], speaker: String, baseTime: TimeInterval,
         echoCheck: (preEC: [Float], reference: [Float], delay: Int?)? = nil
-    ) async {
+    ) async -> [SpeakerTurn] {
+        let sr = Self.sampleRate
         do {
             let segments = try await transcriber.transcribeSegments(
-                samples: samples, sampleRate: Self.sampleRate
+                samples: samples, sampleRate: sr
             )
+            var turns: [SpeakerTurn] = []
             for segment in segments {
-                // Stock Whisper silence-hallucinations ("Thank you.") show up
-                // constantly on faint residual audio — drop them outright.
                 if TranscriptSanitizer.isLikelyHallucination(segment.text) { continue }
-                // Audio-level echo arbitration: text dedup can't catch echo
-                // that Whisper misheard, but the waveform still correlates.
-                if let check = echoCheck, let delay = check.delay,
-                   !check.reference.isEmpty {
-                    let sr = Self.sampleRate
+                if let check = echoCheck, let delay = check.delay {
                     let range = Int(segment.start * sr)..<Int(segment.end * sr)
                     let preEC = check.preEC
                     let reference = check.reference
                     let correlation = await Task.detached(priority: .userInitiated) {
                         EchoCanceller.echoCorrelation(
-                            mic: preEC, reference: reference,
-                            range: range, delay: delay
+                            mic: preEC, reference: reference, range: range, delay: delay
                         )
                     }.value
                     if correlation >= Self.echoCorrelationThreshold {
@@ -287,41 +300,75 @@ final class MeetingRecorder: ObservableObject {
                         continue
                     }
                 }
-                events.append(SpeakerTurn(
+                turns.append(SpeakerTurn(
                     speaker: speaker,
                     start: baseTime + segment.start,
                     end: baseTime + segment.end,
                     text: segment.text
                 ))
             }
+            return turns
         } catch TranscriberError.audioTooShort {
-            // Wait for more audio.
+            return []
         } catch TranscriberError.modelNotDownloaded {
             errorMessage = "No transcription model downloaded. Open Settings → Transcription model."
+            return []
         } catch {
-            log.error("live transcribe failed: \(error, privacy: .public)")
+            log.error("transcribe failed: \(error, privacy: .public)")
+            return []
         }
     }
 
-    // MARK: - Finish
+    // MARK: - Finish: full-quality pass
 
     private func finish() async {
-        // Let an in-flight live pass drain before consuming the tails.
+        // Let an in-flight live pass drain first.
         while transcribing {
             try? await Task.sleep(for: .milliseconds(60))
         }
         transcribing = true
         defer { transcribing = false }
 
-        _ = capture.stop()
-        if systemActive {
-            _ = await systemCapture.stop()
-        }
-        await consumeMic(final: true)
-        await consumeSystem(final: true)
+        processingStep = "Finishing capture…"
+        let micFull = capture.stop().samples
+        let sysFull = systemActive ? await systemCapture.stop() : []
         systemActive = false
 
-        let turns = SpeakerTurn.interleave(SpeakerTurn.dropEchoDuplicates(events))
+        // Re-transcribe both complete channels: the live turns were decoded
+        // from 10s slices for immediacy; decoding the whole channel gives
+        // Whisper full context and removes every slice boundary.
+        let sr = Self.sampleRate
+        var finalEvents: [SpeakerTurn] = []
+
+        processingStep = "Transcribing your mic…"
+        if micFull.count > Int(sr / 2) {
+            let (cleaned, delay) = await echoCancelFull(mic: micFull, sys: sysFull)
+            if VoiceActivityGate.containsVoice(cleaned, sampleRate: sr) {
+                let gated = VoiceActivityGate.gate(cleaned, sampleRate: sr)
+                let reference = sysFull.isEmpty
+                    ? []
+                    : biasedReference(from: sysFull, micStart: 0, count: micFull.count)
+                finalEvents += await transcribeTurns(
+                    of: gated, speaker: "Me", baseTime: 0,
+                    echoCheck: reference.isEmpty ? nil : (micFull, reference, delay)
+                )
+            }
+        }
+
+        processingStep = "Transcribing the call…"
+        if sysFull.count > Int(sr / 2),
+           VoiceActivityGate.containsVoice(sysFull, sampleRate: sr) {
+            finalEvents += await transcribeTurns(
+                of: sysFull, speaker: "Them",
+                baseTime: TimeInterval(sysStartOffset) / sr
+            )
+        }
+
+        // If the full pass produced nothing (e.g. model vanished mid-way),
+        // fall back to the live events rather than saving an empty meeting.
+        if finalEvents.isEmpty { finalEvents = events }
+
+        let turns = SpeakerTurn.interleave(SpeakerTurn.dropEchoDuplicates(finalEvents))
         liveTurns = turns
         let transcript = SpeakerTurn.renderTranscript(turns)
 
@@ -336,6 +383,7 @@ final class MeetingRecorder: ObservableObject {
         // Summarize on-device if an LLM is available and there's content.
         if !turns.isEmpty, let engine = await engineProvider(),
            await engine.isAvailable {
+            processingStep = "Summarizing…"
             if let result = await summarize(transcript: transcript, engine: engine) {
                 meeting.summary = result.summary
                 meeting.actionItems = result.actionItems
@@ -345,8 +393,38 @@ final class MeetingRecorder: ObservableObject {
         store.save(meeting)
         state = .idle
         elapsed = 0
+        processingStep = nil
         onSaved?(meeting)
         log.info("meeting saved: \(meeting.wordCount, privacy: .public) words, \(turns.count, privacy: .public) turns")
+    }
+
+    /// Echo-cancels the complete mic against the complete system stream in
+    /// contiguous 30s chunks through a fresh stream (so the delay lock tracks
+    /// clock drift over the whole meeting). Returns the cleaned mic and the
+    /// final locked delay for segment arbitration.
+    private func echoCancelFull(
+        mic micFull: [Float], sys sysFull: [Float]
+    ) async -> (cleaned: [Float], delay: Int?) {
+        guard !sysFull.isEmpty else { return (micFull, nil) }
+        let sr = Self.sampleRate
+        let stream = EchoCancellerStream(parameters: Self.makeEchoParameters())
+        let chunkLen = Int(sr * 30)
+        var cleaned: [Float] = []
+        cleaned.reserveCapacity(micFull.count)
+        var pos = 0
+        while pos < micFull.count {
+            let end = min(micFull.count, pos + chunkLen)
+            let micChunk = Array(micFull[pos..<end])
+            let reference = biasedReference(
+                from: sysFull, micStart: pos, count: micChunk.count
+            )
+            let out = await Task.detached(priority: .userInitiated) {
+                stream.process(mic: micChunk, reference: reference, sampleRate: sr)
+            }.value
+            cleaned += out
+            pos = end
+        }
+        return (cleaned, stream.lockedDelay)
     }
 
     // MARK: - Summary
