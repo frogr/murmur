@@ -4,13 +4,15 @@ import {BRAND_GRADIENT, COLORS, FONTS} from '../theme';
 
 /**
  * The Murmur lockup: gradient waveform chip + wordmark, springing in at
- * `appearAt`. Mirrors the brandMark in MainWindow.swift.
+ * `appearAt`. Mirrors the brandMark in MainWindow.swift. Set
+ * `showWordmark={false}` for unbranded teasers — icon only.
  */
 export const BrandMark: React.FC<{
   appearAt?: number;
   size?: number;
   tagline?: string;
-}> = ({appearAt = 0, size = 96, tagline}) => {
+  showWordmark?: boolean;
+}> = ({appearAt = 0, size = 96, tagline, showWordmark = true}) => {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const enter = spring({
@@ -62,17 +64,19 @@ export const BrandMark: React.FC<{
             />
           ))}
         </div>
-        <div
-          style={{
-            fontFamily: FONTS.rounded,
-            fontSize: size * 0.78,
-            fontWeight: 800,
-            color: COLORS.white,
-            letterSpacing: '-0.02em',
-          }}
-        >
-          Murmur
-        </div>
+        {showWordmark ? (
+          <div
+            style={{
+              fontFamily: FONTS.rounded,
+              fontSize: size * 0.78,
+              fontWeight: 800,
+              color: COLORS.white,
+              letterSpacing: '-0.02em',
+            }}
+          >
+            Murmur
+          </div>
+        ) : null}
       </div>
       {tagline ? (
         <div

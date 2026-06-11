@@ -33,52 +33,20 @@ public final class AudioCapture: @unchecked Sendable {
     /// Preferred input device, applied on the next `start()`.
     public var preferredDeviceID: AudioDeviceID?
 
-    /// Enables Apple's voice-processing IO on the input node: acoustic echo
-    /// cancellation (removes the speaker output mix — music, calls, video —
-    /// from the captured signal), noise suppression, and AGC. Caller sets this
-    /// from the user's "reduce echo" preference before `start()`.
-    public var voiceProcessing = false
-
-    /// Set once if VPIO ever delivered pure silence on this machine (a known
-    /// failure mode), after which we fall back to raw capture for the session.
-    /// Guards against the "[BLANK_AUDIO]" regression even if the VPIO setup is
-    /// wrong on some hardware. See DECISIONS.md.
-    public private(set) var voiceProcessingFailed = false
-
-    /// Largest input RMS seen during the current capture — used to detect the
-    /// all-silent VPIO failure (a real mic always has a noise floor > 0).
-    private var maxObservedRMS: Float = 0
-
     public func start() throws {
         guard !isRunning else { return }
         queue.sync { samples.removeAll() }
-        maxObservedRMS = 0
 
         if let deviceID = preferredDeviceID {
             try? setInputDevice(deviceID)
         }
 
+        // Raw mic capture only. We deliberately do NOT use AVAudioEngine voice
+        // processing (VPIO): on macOS it engages a comms audio mode that ducks
+        // all other system audio (music, video, calls) and is fragile to start
+        // on some hardware. Unacceptable for a tool used over media. Speaker
+        // bleed is left as an acoustic concern (use headphones). See DECISIONS.
         let input = engine.inputNode
-        let useVoiceProcessing = voiceProcessing && !voiceProcessingFailed
-        if useVoiceProcessing, !input.isVoiceProcessingEnabled {
-            do {
-                try input.setVoiceProcessingEnabled(true)
-                // VPIO is a single input+output audio unit: the input tap only
-                // receives audio if the OUTPUT half of the same engine is also
-                // rendering. Touching mainMixerNode builds the mixer->output
-                // graph — it renders silence (nothing is connected to it, so no
-                // feedback) which gives VPIO its echo-cancellation reference.
-                // Without this the tap gets pure digital silence, which Whisper
-                // reports as "[BLANK_AUDIO]".
-                _ = engine.mainMixerNode
-                log.info("voice processing on (echo cancellation + noise suppression)")
-            } catch {
-                log.error("voice processing unavailable, using raw mic: \(error, privacy: .public)")
-            }
-        } else if !useVoiceProcessing, input.isVoiceProcessingEnabled {
-            // Preference turned off, or self-healed after a silent capture.
-            try? input.setVoiceProcessingEnabled(false)
-        }
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw CaptureError.noInputDevice
@@ -117,15 +85,6 @@ public final class AudioCapture: @unchecked Sendable {
         let recording = queue.sync {
             Recording(samples: samples, sampleRate: Self.targetSampleRate)
         }
-        // Self-heal: if voice processing handed us a non-trivial capture that is
-        // pure digital silence, the VPIO setup is wrong on this machine. Disable
-        // it so the next capture uses the raw mic (a real mic never reads exact
-        // zero — it has a noise floor — so this won't trip on a quiet user).
-        if voiceProcessing, !voiceProcessingFailed,
-           recording.duration > 1.0, maxObservedRMS < 1e-6 {
-            voiceProcessingFailed = true
-            log.error("voice processing produced silence — falling back to raw mic for this session")
-        }
         log.info("capture stopped: \(recording.duration, format: .fixed(precision: 2), privacy: .public)s")
         return recording
     }
@@ -138,9 +97,7 @@ public final class AudioCapture: @unchecked Sendable {
     }
 
     private func process(buffer: AVAudioPCMBuffer, target: AVAudioFormat) {
-        let rms = LevelMeter.rms(buffer: buffer)
-        if rms > maxObservedRMS { maxObservedRMS = rms }
-        levelHandler?(LevelMeter.normalizedLevel(rms: rms))
+        levelHandler?(LevelMeter.normalizedLevel(rms: LevelMeter.rms(buffer: buffer)))
 
         guard let converter else { return }
         let ratio = target.sampleRate / buffer.format.sampleRate

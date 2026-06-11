@@ -19,8 +19,9 @@ screen.
 
 | ID | Format | What it is |
 |----|--------|------------|
-| `WhoElse` | 1920×1080, ~25s | "Who else is listening?" privacy-hook teaser: the question flash-cut across app surfaces at accelerating tempo → black beat → "Murmur doesn't." → green reveal → lockup |
-| `WhoElseVertical` | 1080×1920 | Same teaser for Reels/TikTok/Shorts |
+| `WhoElse` | 1920×1080, ~25s | "Who else is listening?" privacy-hook teaser, **unbranded**: the question flash-cut across app surfaces at accelerating tempo → black beat → "This one doesn't." → green reveal → icon-only mark + "Coming soon." |
+| `WhoElseVertical` | 1080×1920 | Same unbranded teaser for Reels/TikTok/Shorts |
+| `WhoElseBranded` | 1920×1080 | Same film with the full Murmur lockup and tagline, for after launch |
 | `DictationHero` | 1920×1080, ~18s | Product walkthrough: hold right ⌘ → pill listens → refined text lands → prose/bullets/email modes → lockup |
 
 ## Component kit (`src/components/`)

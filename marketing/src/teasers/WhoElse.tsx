@@ -14,7 +14,10 @@ import {COLORS, FONTS, sec} from '../theme';
  *
  * Beats: quiet setup → the question flash-cut across app surfaces at an
  * accelerating tempo → hard black beat → "Murmur doesn't." → green reveal
- * with the live pill → brand lockup. Works in 16:9 and 9:16.
+ * with the live pill → lockup. Works in 16:9 and 9:16.
+ *
+ * `branded={false}` (the default compositions) keeps the product nameless:
+ * "This one doesn't.", icon-only mark, "Coming soon."
  */
 
 // Accelerating cut lengths (frames) for the surface montage.
@@ -87,7 +90,7 @@ const Reveal: React.FC = () => {
   );
 };
 
-export const WhoElse: React.FC = () => {
+export const WhoElse: React.FC<{branded?: boolean}> = ({branded = false}) => {
   return (
     <AbsoluteFill style={{backgroundColor: COLORS.ink}}>
       {/* Quiet setup */}
@@ -132,7 +135,7 @@ export const WhoElse: React.FC = () => {
           style={{display: 'flex', alignItems: 'center', justifyContent: 'center'}}
         >
           <Caption tone="shout" appearAt={2} color={COLORS.accent}>
-            Murmur doesn’t.
+            {branded ? 'Murmur doesn’t.' : 'This one doesn’t.'}
           </Caption>
         </AbsoluteFill>
       </Sequence>
@@ -154,10 +157,21 @@ export const WhoElse: React.FC = () => {
               gap: 60,
             }}
           >
-            <BrandMark appearAt={3} tagline="On-device dictation for macOS" />
-            <Caption tone="whisper" appearAt={sec(1.2)}>
-              Hold right ⌘ · speak · it’s typed.
-            </Caption>
+            {branded ? (
+              <>
+                <BrandMark appearAt={3} tagline="On-device dictation for macOS" />
+                <Caption tone="whisper" appearAt={sec(1.2)}>
+                  Hold right ⌘ · speak · it’s typed.
+                </Caption>
+              </>
+            ) : (
+              <>
+                <BrandMark appearAt={3} size={130} showWordmark={false} />
+                <Caption tone="state" appearAt={sec(0.9)}>
+                  Coming soon.
+                </Caption>
+              </>
+            )}
           </AbsoluteFill>
         </GradientBackdrop>
       </Sequence>

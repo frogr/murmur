@@ -2,6 +2,30 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-11 — Voice-processing AEC abandoned entirely (ducks all system audio)
+
+Final word on the echo-cancellation saga. Even wired correctly (output node
+engaged), macOS VPIO is unusable for this product: enabling it puts the device
+into a **communications audio mode that ducks all other system audio** (music,
+video, calls drop in volume while dictating), and it failed to start on the
+test hardware — surfacing as a spurious "grant permission" screen (the start()
+failure was misreported). Both are dealbreakers for a tool used *over* media.
+
+Decision: **no voice processing at all.** `AudioCapture` is raw mic only; the
+`voiceProcessing` property, self-heal, and "Reduce echo" setting are removed.
+Speaker bleed is treated as an acoustic issue (headphones). A future, optional
+mitigation would be a custom echo canceller that uses our ScreenCaptureKit
+system-audio stream as the reference (NLMS adaptive filter) — it would not duck
+other audio — but that's a significant DSP project, deferred until requested.
+
+Also fixed: a mic `start()` failure now surfaces via `onError` (a real error
+message) instead of `onPermissionProblem` (the permission screen), so a device
+problem is never misreported as a missing grant. The `[BLANK_AUDIO]` marker
+sanitizer (below) stays — it's independent and worth keeping.
+
+The two superseded VPIO attempts from earlier today are recorded below for
+history.
+
 ## 2026-06-11 — Voice-processing AEC re-enabled correctly (output node + self-heal)
 
 Follow-up to the blank-audio regression below. Root cause of the silence was

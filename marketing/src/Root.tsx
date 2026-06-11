@@ -24,6 +24,15 @@ export const Root: React.FC = () => {
         height={1920}
       />
       <Composition
+        id="WhoElseBranded"
+        component={WhoElse}
+        defaultProps={{branded: true}}
+        durationInFrames={WHO_ELSE_DURATION}
+        fps={FPS}
+        width={1920}
+        height={1080}
+      />
+      <Composition
         id="DictationHero"
         component={DictationHero}
         durationInFrames={HERO_DURATION}
