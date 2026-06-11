@@ -33,6 +33,15 @@ public final class AudioCapture: @unchecked Sendable {
     /// Preferred input device, applied on the next `start()`.
     public var preferredDeviceID: AudioDeviceID?
 
+    /// Enables Apple's voice-processing IO on the input node: acoustic echo
+    /// cancellation, noise suppression, and automatic gain control. AEC is the
+    /// important one — it subtracts whatever the speakers are playing out of
+    /// the captured mic signal, so dictation doesn't transcribe the system
+    /// audio bleeding in through the microphone. On for speech capture by
+    /// default; best-effort (silently falls back to raw capture if the device
+    /// doesn't support it).
+    public var voiceProcessing = true
+
     public func start() throws {
         guard !isRunning else { return }
         queue.sync { samples.removeAll() }
@@ -42,6 +51,14 @@ public final class AudioCapture: @unchecked Sendable {
         }
 
         let input = engine.inputNode
+        if voiceProcessing, !input.isVoiceProcessingEnabled {
+            do {
+                try input.setVoiceProcessingEnabled(true)
+                log.info("voice processing on (echo cancellation + noise suppression)")
+            } catch {
+                log.error("voice processing unavailable, using raw mic: \(error, privacy: .public)")
+            }
+        }
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw CaptureError.noInputDevice
