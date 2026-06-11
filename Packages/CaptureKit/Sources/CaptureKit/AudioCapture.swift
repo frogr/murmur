@@ -84,6 +84,13 @@ public final class AudioCapture: @unchecked Sendable {
         return recording
     }
 
+    /// A thread-safe snapshot of every sample captured so far, without
+    /// stopping. Lets long-form recorders (meeting mode) transcribe
+    /// incrementally while recording continues.
+    public func snapshotSamples() -> [Float] {
+        queue.sync { samples }
+    }
+
     private func process(buffer: AVAudioPCMBuffer, target: AVAudioFormat) {
         levelHandler?(LevelMeter.normalizedLevel(rms: LevelMeter.rms(buffer: buffer)))
 

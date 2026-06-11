@@ -15,6 +15,8 @@ final class MainWindowController {
     /// the dictation pipeline's transcriber.
     var transcriber: WhisperKitTranscriber?
     var clipStore: ClipStore?
+    var meetingStore: MeetingStore?
+    var meetingRecorder: MeetingRecorder?
 
     func show() {
         if window == nil {
@@ -28,10 +30,17 @@ final class MainWindowController {
             window.titlebarAppearsTransparent = false
             window.isReleasedWhenClosed = false
             window.setFrameAutosaveName("MurmurMainWindow")
+            let asr = transcriber ?? WhisperKitTranscriber()
+            let mStore = meetingStore ?? MeetingStore()
+            let recorder = meetingRecorder ?? MeetingRecorder(
+                transcriber: asr, engineProvider: { nil }, store: mStore
+            )
             window.contentView = NSHostingView(
                 rootView: MainView(
                     clipStore: clipStore,
-                    transcriber: transcriber ?? WhisperKitTranscriber()
+                    transcriber: asr,
+                    meetingStore: mStore,
+                    meetingRecorder: recorder
                 )
             )
             self.window = window
@@ -44,6 +53,7 @@ final class MainWindowController {
 
 private enum MainSection: String, CaseIterable, Identifiable {
     case history = "History"
+    case meetings = "Meetings"
     case stats = "Stats"
     case dictionary = "Dictionary"
     case styles = "Styles"
@@ -54,6 +64,7 @@ private enum MainSection: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .history: "clock.arrow.circlepath"
+        case .meetings: "person.wave.2.fill"
         case .stats: "chart.bar.fill"
         case .dictionary: "character.book.closed"
         case .styles: "sparkles"
@@ -66,15 +77,25 @@ struct MainView: View {
     let clipStore: ClipStore?
     let transcriber: WhisperKitTranscriber
 
+    @ObservedObject var meetingStore: MeetingStore
+    @ObservedObject var meetingRecorder: MeetingRecorder
+
     @State private var section: MainSection = .history
     @StateObject private var history: HistoryModel
     @StateObject private var dictionary = DictionaryModel()
     @StateObject private var llm = LLMModel()
     @StateObject private var models: ModelsModel
 
-    init(clipStore: ClipStore?, transcriber: WhisperKitTranscriber) {
+    init(
+        clipStore: ClipStore?,
+        transcriber: WhisperKitTranscriber,
+        meetingStore: MeetingStore,
+        meetingRecorder: MeetingRecorder
+    ) {
         self.clipStore = clipStore
         self.transcriber = transcriber
+        self.meetingStore = meetingStore
+        self.meetingRecorder = meetingRecorder
         _history = StateObject(wrappedValue: HistoryModel(store: clipStore))
         _models = StateObject(wrappedValue: ModelsModel(transcriber: transcriber))
     }
@@ -125,6 +146,8 @@ struct MainView: View {
         switch section {
         case .history:
             HistoryView(model: history)
+        case .meetings:
+            MeetingsView(store: meetingStore, recorder: meetingRecorder)
         case .stats:
             StatsView(store: clipStore)
         case .dictionary:

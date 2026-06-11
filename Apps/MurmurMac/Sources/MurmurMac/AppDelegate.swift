@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = SettingsWindowController()
     private let mainWindow = MainWindowController()
     private let clipboard = ClipboardController()
+    private let meetingStore = MeetingStore()
+    private var meetingRecorder: MeetingRecorder!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItemController = StatusItemController()
@@ -36,8 +38,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dictation = DictationController()
         settings.transcriber = dictation.transcriber
         settings.clipStore = clipboard.store
+        meetingRecorder = MeetingRecorder(
+            transcriber: dictation.transcriber,
+            engineProvider: { [weak self] in await self?.dictation.bestLLMEngine() },
+            store: meetingStore
+        )
         mainWindow.transcriber = dictation.transcriber
         mainWindow.clipStore = clipboard.store
+        mainWindow.meetingStore = meetingStore
+        mainWindow.meetingRecorder = meetingRecorder
         dictation.onStateChange = { [weak self] state in
             self?.statusItemController.setState(state)
         }

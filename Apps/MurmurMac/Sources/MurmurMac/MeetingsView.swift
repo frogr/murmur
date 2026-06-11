@@ -1,0 +1,284 @@
+import AppKit
+import SwiftUI
+
+/// The Meetings section: a list of recorded sessions on the left and a record
+/// control + detail on the right. Long-form capture with a live transcript and
+/// an on-device AI summary.
+struct MeetingsView: View {
+    @ObservedObject var store: MeetingStore
+    @ObservedObject var recorder: MeetingRecorder
+    @State private var selection: UUID?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                PageHeader(icon: "person.wave.2.fill", title: "Meetings", subtitle: "Record long sessions, get a summary.")
+                Spacer()
+                recordButton
+            }
+            .padding(24)
+
+            if recorder.state != .idle {
+                LiveRecordingView(recorder: recorder)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 16)
+            }
+
+            if let error = recorder.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 12)
+            }
+
+            Divider()
+
+            if store.meetings.isEmpty && recorder.state == .idle {
+                emptyState
+            } else {
+                content
+            }
+        }
+        .navigationTitle("Meetings")
+        .onAppear { store.load() }
+        .onReceive(recorder.$state.dropFirst()) { state in
+            if state == .idle, let latest = store.meetings.first { selection = latest.id }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        HSplitView {
+            List(selection: $selection) {
+                ForEach(store.meetings) { meeting in
+                    MeetingRow(meeting: meeting)
+                        .tag(meeting.id)
+                        .contextMenu {
+                            Button(role: .destructive) { store.delete(meeting) } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                }
+            }
+            .frame(minWidth: 240, idealWidth: 280, maxWidth: 360)
+            .listStyle(.inset)
+
+            if let id = selection, let meeting = store.meetings.first(where: { $0.id == id }) {
+                MeetingDetailView(meeting: meeting, store: store)
+            } else {
+                Text("Select a meeting")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private var recordButton: some View {
+        Button {
+            if recorder.isRecording { recorder.stop() } else { recorder.start() }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: recorder.isRecording ? "stop.fill" : "record.circle")
+                Text(recorder.isRecording ? "Stop" : (recorder.state == .processing ? "Processing…" : "Record"))
+                    .fontWeight(.semibold)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .foregroundStyle(.white)
+            .background(
+                Capsule().fill(recorder.isRecording ? AnyShapeStyle(Color.red.gradient) : AnyShapeStyle(MurmurTheme.brandGradient))
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(recorder.state == .processing)
+        .shadow(color: (recorder.isRecording ? Color.red : MurmurTheme.accent).opacity(0.35), radius: 8, y: 3)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "person.wave.2.fill")
+                .font(.system(size: 36))
+                .foregroundStyle(MurmurTheme.accent.opacity(0.6))
+            Text("No meetings yet")
+                .font(.headline)
+            Text("Hit Record to capture a session — Murmur transcribes live and summarizes it when you stop.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct LiveRecordingView: View {
+    @ObservedObject var recorder: MeetingRecorder
+
+    var body: some View {
+        MurmurCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    if recorder.state == .recording {
+                        Circle().fill(.red).frame(width: 9, height: 9)
+                        Text("Recording")
+                            .font(.callout.weight(.semibold))
+                        WaveformView(levels: Array(repeating: recorder.level, count: 20))
+                            .frame(maxWidth: 160)
+                    } else {
+                        ProgressView().controlSize(.small)
+                        Text("Transcribing & summarizing…")
+                            .font(.callout.weight(.semibold))
+                    }
+                    Spacer()
+                    Text(timeString(recorder.elapsed))
+                        .font(.title3.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(MurmurTheme.accent)
+                }
+                if !recorder.liveTranscript.isEmpty {
+                    ScrollView {
+                        Text(recorder.liveTranscript)
+                            .font(.system(.callout, design: .rounded))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .frame(maxHeight: 120)
+                } else if recorder.state == .recording {
+                    Text("Listening… transcript appears every few seconds.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func timeString(_ t: TimeInterval) -> String {
+        let s = Int(t)
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+private struct MeetingRow: View {
+    let meeting: Meeting
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(meeting.title)
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+            HStack(spacing: 6) {
+                Text(meeting.startedAt, format: .dateTime.month().day().hour().minute())
+                Text("·")
+                Text(durationString(meeting.duration))
+                Text("·")
+                Text("\(meeting.wordCount) words")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func durationString(_ t: TimeInterval) -> String {
+        let s = Int(t)
+        return s >= 60 ? "\(s / 60)m \(s % 60)s" : "\(s)s"
+    }
+}
+
+private struct MeetingDetailView: View {
+    let meeting: Meeting
+    @ObservedObject var store: MeetingStore
+    @State private var title: String = ""
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                TextField("Title", text: $title)
+                    .textFieldStyle(.plain)
+                    .font(.system(.title2, design: .rounded).weight(.bold))
+                    .onSubmit { saveTitle() }
+
+                if let summary = meeting.summary, !summary.isEmpty {
+                    section(icon: "sparkles", title: "Summary", tint: MurmurTheme.accent) {
+                        Text(summary)
+                            .font(.system(.body, design: .rounded))
+                            .textSelection(.enabled)
+                    }
+                }
+
+                if !meeting.actionItems.isEmpty {
+                    section(icon: "checklist", title: "Action items", tint: .green) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(meeting.actionItems.enumerated()), id: \.offset) { _, item in
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: "circle")
+                                        .font(.caption2)
+                                        .foregroundStyle(.green)
+                                        .padding(.top, 4)
+                                    Text(item).textSelection(.enabled)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                section(icon: "text.alignleft", title: "Transcript", tint: .secondary) {
+                    Text(meeting.transcript.isEmpty ? "(no transcript)" : meeting.transcript)
+                        .font(.callout)
+                        .foregroundStyle(meeting.transcript.isEmpty ? .secondary : .primary)
+                        .textSelection(.enabled)
+                }
+
+                HStack {
+                    Button {
+                        copyToClipboard(meeting)
+                    } label: {
+                        Label("Copy all", systemImage: "doc.on.doc")
+                    }
+                    Button(role: .destructive) {
+                        store.delete(meeting)
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
+                .padding(.top, 4)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onAppear { title = meeting.title }
+        .onChange(of: meeting.id) { _, _ in title = meeting.title }
+    }
+
+    @ViewBuilder
+    private func section<Content: View>(
+        icon: String, title: String, tint: Color, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: icon)
+                .font(.headline)
+                .foregroundStyle(tint == .secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(tint))
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func saveTitle() {
+        var updated = meeting
+        updated.title = title.isEmpty ? meeting.title : title
+        store.save(updated)
+    }
+
+    private func copyToClipboard(_ meeting: Meeting) {
+        var parts = [meeting.title]
+        if let summary = meeting.summary { parts.append("\nSummary:\n" + summary) }
+        if !meeting.actionItems.isEmpty {
+            parts.append("\nAction items:\n" + meeting.actionItems.map { "- \($0)" }.joined(separator: "\n"))
+        }
+        parts.append("\nTranscript:\n" + meeting.transcript)
+        let text = parts.joined(separator: "\n")
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+    }
+}

@@ -252,6 +252,13 @@ final class DictationController {
         return nil
     }
 
+    /// The best available on-device LLM engine, shared with dictation so other
+    /// features (meeting summaries) reuse the already-loaded model instead of
+    /// loading a second ~2 GB instance.
+    func bestLLMEngine() async -> (any LLMEngine)? {
+        await currentEngine()
+    }
+
     private func applyPreferredDevice() {
         let uid = SettingsStore.shared.get(.preferredInputDeviceUID)
         guard !uid.isEmpty,
