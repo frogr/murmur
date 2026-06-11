@@ -480,7 +480,10 @@ struct DictionaryPage: View {
 struct StylesView: View {
     @ObservedObject var llm: LLMModel
     @State private var defaultMode: FormattingMode = SettingsStore.shared.get(.modePolicy).defaultMode
-    @State private var perApp: [(bundle: String, mode: FormattingMode)] = []
+    /// Bundle IDs shown in the per-app list (overrides + recently dictated +
+    /// manually added).
+    @State private var apps: [String] = []
+    @State private var refreshToken = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -504,51 +507,104 @@ struct StylesView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section("Per-app overrides") {
-                if perApp.isEmpty {
-                    Text("None yet. Set one from the menu bar → Mode while that app is frontmost.")
+            Section {
+                if apps.isEmpty {
+                    Text("Dictate into an app and it shows up here, or add one below — then pick its style. Apps left on “Default” use the style above.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                } else {
-                    ForEach(perApp, id: \.bundle) { entry in
-                        HStack {
-                            Text(appName(entry.bundle))
-                            Spacer()
-                            Text(entry.mode.displayName)
-                                .foregroundStyle(.secondary)
-                            Button(role: .destructive) {
-                                removeOverride(entry.bundle)
-                            } label: {
-                                Image(systemName: "minus.circle")
-                            }
-                            .buttonStyle(.borderless)
+                }
+                ForEach(apps, id: \.self) { bundle in
+                    appRow(bundle)
+                }
+                Menu {
+                    ForEach(addableApps(), id: \.self) { bundle in
+                        Button {
+                            if !apps.contains(bundle) { apps.append(bundle) }
+                        } label: {
+                            Text(appName(bundle))
                         }
                     }
+                } label: {
+                    Label("Add an app…", systemImage: "plus")
                 }
+            } header: {
+                Text("Per-app styles")
+            } footer: {
+                Text("Each app remembers its own style. You can also set the current app's style from the menu bar → Mode.")
+                    .font(.caption)
             }
 
             LLMSettingsSection(model: llm)
         }
         .formStyle(.grouped)
+        .id(refreshToken)
         }
         .navigationTitle("Styles")
         .onAppear(perform: load)
     }
 
+    private func appRow(_ bundle: String) -> some View {
+        HStack(spacing: 10) {
+            if let icon = appIcon(bundle) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 20, height: 20)
+            } else {
+                Image(systemName: "app.dashed").frame(width: 20)
+            }
+            Text(appName(bundle))
+            Spacer()
+            Picker("", selection: styleBinding(for: bundle)) {
+                Text("Default").tag(FormattingMode?.none)
+                ForEach(FormattingMode.allCases, id: \.self) { mode in
+                    Text(mode.displayName).tag(FormattingMode?.some(mode))
+                }
+            }
+            .labelsHidden()
+            .frame(width: 130)
+        }
+    }
+
+    private func styleBinding(for bundle: String) -> Binding<FormattingMode?> {
+        Binding(
+            get: { SettingsStore.shared.get(.modePolicy).perApp[bundle] },
+            set: { newValue in
+                var policy = SettingsStore.shared.get(.modePolicy)
+                if let mode = newValue {
+                    policy.perApp[bundle] = mode
+                } else {
+                    policy.perApp.removeValue(forKey: bundle)
+                }
+                SettingsStore.shared.set(.modePolicy, to: policy)
+            }
+        )
+    }
+
     private func load() {
         let policy = SettingsStore.shared.get(.modePolicy)
         defaultMode = policy.defaultMode
-        perApp = policy.perApp
-            .map { (bundle: $0.key, mode: $0.value) }
-            .sorted { appName($0.bundle) < appName($1.bundle) }
+        let me = Bundle.main.bundleIdentifier
+        let overrides = policy.perApp.keys.sorted { appName($0) < appName($1) }
+        let recents = SettingsStore.shared.get(.recentDictationApps)
+            .split(separator: ",").map(String.init)
+        var ordered: [String] = []
+        for bundle in overrides + recents where bundle != me && !ordered.contains(bundle) {
+            ordered.append(bundle)
+        }
+        apps = ordered
         llm.refresh()
+        refreshToken += 1
     }
 
-    private func removeOverride(_ bundle: String) {
-        var policy = SettingsStore.shared.get(.modePolicy)
-        policy.perApp.removeValue(forKey: bundle)
-        SettingsStore.shared.set(.modePolicy, to: policy)
-        load()
+    /// Running regular apps not already listed.
+    private func addableApps() -> [String] {
+        let me = Bundle.main.bundleIdentifier
+        return NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap { $0.bundleIdentifier }
+            .filter { $0 != me && !apps.contains($0) }
+            .reduce(into: [String]()) { acc, b in if !acc.contains(b) { acc.append(b) } }
+            .sorted { appName($0) < appName($1) }
     }
 
     private func appName(_ bundle: String) -> String {
@@ -557,6 +613,12 @@ struct StylesView: View {
                 .replacingOccurrences(of: ".app", with: "")
         }
         return bundle
+    }
+
+    private func appIcon(_ bundle: String) -> NSImage? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
+        else { return nil }
+        return NSWorkspace.shared.icon(forFile: url.path)
     }
 
     private func styleBlurb(_ mode: FormattingMode) -> String {

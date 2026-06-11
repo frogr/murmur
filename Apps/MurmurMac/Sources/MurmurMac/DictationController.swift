@@ -8,6 +8,9 @@ import TranscribeKit
 
 extension SettingKey where Value == String {
     static let preferredInputDeviceUID = SettingKey<String>("preferredInputDeviceUID", default: "")
+    /// Comma-separated bundle IDs of apps recently dictated into (most recent
+    /// first), so the Styles page can offer per-app overrides for them.
+    static let recentDictationApps = SettingKey<String>("recentDictationApps", default: "")
 }
 
 /// Glue between hotkey, capture, HUD, transcription, refinement, and
@@ -57,6 +60,19 @@ final class DictationController {
     /// so right-⌘ works without a relaunch.
     func rearmHotkeys() {
         hotkey.rearm()
+    }
+
+    /// Remembers the app just dictated into (most-recent-first, capped) so the
+    /// Styles page can list it for a per-app style override.
+    private func recordTargetApp() {
+        guard let bundleID = targetBundleID, bundleID != Bundle.main.bundleIdentifier
+        else { return }
+        var list = SettingsStore.shared.get(.recentDictationApps)
+            .split(separator: ",").map(String.init)
+        list.removeAll { $0 == bundleID }
+        list.insert(bundleID, at: 0)
+        list = Array(list.prefix(12))
+        SettingsStore.shared.set(.recentDictationApps, to: list.joined(separator: ","))
     }
 
     /// Applies the "Show floating mic" setting to the HUD (live).
@@ -183,6 +199,7 @@ final class DictationController {
             let elapsed = Date().timeIntervalSince(releasedAt)
             log.info("inserted after \(elapsed, format: .fixed(precision: 2), privacy: .public)s")
             onTranscript?(finalText)
+            recordTargetApp()
             // The text always lands on the clipboard automatically, ready to
             // paste anywhere even if no field was focused. (The insert above
             // restored the prior clipboard; this is the final word.) Dedupes
