@@ -5,3 +5,4 @@ build/
 DerivedData/
 .swiftpm/
 Packages/LlamaEngine/llama.xcframework/
+marketing/
