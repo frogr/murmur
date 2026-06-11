@@ -66,6 +66,7 @@ struct GeneralSettingsView: View {
     @State private var selectedUID: String = SettingsStore.shared.get(.preferredInputDeviceUID)
     @State private var defaultMode: FormattingMode = SettingsStore.shared.get(.modePolicy).defaultMode
     @State private var showFloatingMic: Bool = SettingsStore.shared.get(.showFloatingMic)
+    @State private var reduceEcho: Bool = SettingsStore.shared.get(.reduceEcho)
 
     var body: some View {
         Form {
@@ -114,6 +115,13 @@ struct GeneralSettingsView: View {
                 .onChange(of: selectedUID) { _, newValue in
                     SettingsStore.shared.set(.preferredInputDeviceUID, to: newValue)
                 }
+                Toggle("Reduce echo & background audio", isOn: $reduceEcho)
+                    .onChange(of: reduceEcho) { _, newValue in
+                        SettingsStore.shared.set(.reduceEcho, to: newValue)
+                    }
+                Text("Uses macOS voice processing to cancel sound from your speakers (music, calls, video) so it doesn't bleed into what you dictate. Turn off if your voice sounds over-processed. Applies to your next dictation.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             ModelsSettingsSection(model: models)
             LLMSettingsSection(model: llm)

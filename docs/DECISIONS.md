@@ -2,6 +2,29 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-11 — Voice-processing AEC re-enabled correctly (output node + self-heal)
+
+Follow-up to the blank-audio regression below. Root cause of the silence was
+identified: VPIO (`kAudioUnitSubType_VoiceProcessingIO`) is a single input+output
+audio unit, and per Apple's docs/forums it "only works when input and output are
+routed via the same engine." Our engine engaged only the input half, so the tap
+received pure silence. Apple also documents that VPIO's echo canceller removes
+"any audio coming from the device" — the whole speaker output mix, including
+other apps — which is exactly the bleed we want gone (YouTube/Zoom/music).
+
+Fix: enable voice processing **and** touch `engine.mainMixerNode` so the output
+graph renders (silence; nothing is connected, so no feedback), giving VPIO its
+echo reference. Re-enabled by default, behind a "Reduce echo & background audio"
+setting (General settings).
+
+Safety net so this can never silently break dictation again: `AudioCapture`
+tracks the max input RMS per capture and, if a >1s capture comes back as exact
+digital silence (`maxRMS < 1e-6` — a real mic always has a noise floor), marks
+voice processing as failed and falls back to raw capture for the rest of the
+session. Combined with the marker stripping below, a broken VPIO setup yields
+(at worst) one empty dictation, then auto-recovers — never inserted garbage,
+never permanently silent.
+
 ## 2026-06-11 — Voice-processing AEC disabled (caused "[BLANK_AUDIO]"); marker stripping added
 
 Enabling AVAudioEngine voice processing (`setVoiceProcessingEnabled(true)`) on

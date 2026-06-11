@@ -6,6 +6,13 @@ import MurmurCore
 import RefineKit
 import TranscribeKit
 
+extension SettingKey where Value == Bool {
+    /// Use macOS voice processing (acoustic echo cancellation + noise
+    /// suppression) so speaker audio doesn't bleed into dictation. Self-heals
+    /// to raw capture if VPIO misbehaves on the hardware.
+    static let reduceEcho = SettingKey<Bool>("reduceEcho", default: true)
+}
+
 extension SettingKey where Value == String {
     static let preferredInputDeviceUID = SettingKey<String>("preferredInputDeviceUID", default: "")
     /// Comma-separated bundle IDs of apps recently dictated into (most recent
@@ -144,6 +151,7 @@ final class DictationController {
         }
         targetBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         applyPreferredDevice()
+        capture.voiceProcessing = SettingsStore.shared.get(.reduceEcho)
         do {
             try capture.start()
         } catch {

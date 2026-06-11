@@ -45,8 +45,8 @@ const Montage: React.FC = () => {
         <Sequence key={index} from={s} durationInFrames={len}>
           <AbsoluteFill style={{filter: `saturate(0.65) contrast(1.08) brightness(${flicker})`}}>
             <ZoomPan
-              from={{scale: index % 2 === 0 ? 1.0 : 1.14, x: (index % 3) * 12 - 12}}
-              to={{scale: index % 2 === 0 ? 1.14 : 1.0, x: 12 - (index % 3) * 12}}
+              from={{scale: index % 2 === 0 ? 1.32 : 1.52, x: (index % 3) * 14 - 14}}
+              to={{scale: index % 2 === 0 ? 1.52 : 1.32, x: 14 - (index % 3) * 14}}
               durationInFrames={len}
             >
               <Surface />
