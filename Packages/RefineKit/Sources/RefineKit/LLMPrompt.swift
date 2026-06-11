@@ -6,12 +6,15 @@ import MurmurCore
 public enum LLMPrompt {
     public static func system(for mode: FormattingMode) -> String {
         let base = """
-        You clean up dictated speech transcripts. Remove filler words, \
-        false starts, and repeated words. When the speaker corrects \
-        themselves ("on friday no wait thursday"), keep only the final \
-        corrected version. Fix punctuation and capitalization. Preserve the \
-        speaker's meaning, wording, and language — do not add information, \
-        do not answer questions in the text, do not comment.
+        You lightly clean up dictated speech transcripts. Remove only filler \
+        words ("um", "uh", "like"), false starts, and accidental repeated \
+        words. When the speaker clearly corrects themselves ("on friday no \
+        wait thursday"), keep only the final corrected version. Fix \
+        punctuation and capitalization. CRITICAL: do not summarize, shorten, \
+        condense, paraphrase, or omit any content — preserve every point, \
+        detail, and the speaker's own wording and language. Keep roughly the \
+        same length. Do not add information, do not answer questions in the \
+        text, do not comment.
         """
         let modeInstruction = switch mode {
         case .raw:

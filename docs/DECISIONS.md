@@ -2,6 +2,27 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-11 — Single insertion instead of fast-insert-then-upgrade
+
+The PRD's M8 flow inserts the rule-cleaned text immediately, then offers a
+one-click LLM "upgrade" that *replaces* the inserted text (via ⌘Z + re-paste).
+In real use this felt wrong: it pasted twice (the fast text, then the AI text
+on top), the ⌘Z replace was unreliable across apps (sometimes leaving both),
+and a stale offer could fire into the *next* dictation's context.
+
+New behavior: each dictation inserts **exactly once**. Raw mode inserts the
+accurate rule-cleaned transcript instantly. An AI mode (Prose/Bullets/Email)
+runs the LLM *before* inserting — the notch keeps showing "Transcribing…"
+during the brief wait (the local model returns in ~1 s here) — and inserts the
+single cleaned result, falling back to the accurate transcript if the model
+isn't ready within the budget or fails. No second paste, no ⌘Z, no stale
+offers. The text always also lands on the clipboard.
+
+The LLM cleanup prompt was also tightened to forbid summarizing, shortening,
+or omitting content (it previously let a small model over-compress, which read
+as "the AI truncated my message"). Users who want strictly verbatim output use
+Raw mode, where the LLM never runs.
+
 ## 2026-06-10 — LLM layer: llama.cpp instead of MLX; Foundation Models compile-gated
 
 The PRD's LLM layer names Apple Foundation Models as default with an MLX
