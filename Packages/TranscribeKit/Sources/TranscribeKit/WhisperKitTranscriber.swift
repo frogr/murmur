@@ -82,8 +82,11 @@ public actor WhisperKitTranscriber: Transcriber {
         let results = try await pipeline.transcribe(
             audioArray: samples, decodeOptions: options
         )
-        let text = results.map(\.text).joined(separator: " ")
+        let joined = results.map(\.text).joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Drop "[BLANK_AUDIO]"/"(silence)"-style non-speech markers so they're
+        // never inserted as literal text.
+        let text = TranscriptSanitizer.clean(joined)
         return TranscriptionResult(text: text)
     }
 }

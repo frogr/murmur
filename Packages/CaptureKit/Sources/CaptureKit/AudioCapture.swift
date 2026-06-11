@@ -34,13 +34,14 @@ public final class AudioCapture: @unchecked Sendable {
     public var preferredDeviceID: AudioDeviceID?
 
     /// Enables Apple's voice-processing IO on the input node: acoustic echo
-    /// cancellation, noise suppression, and automatic gain control. AEC is the
-    /// important one — it subtracts whatever the speakers are playing out of
-    /// the captured mic signal, so dictation doesn't transcribe the system
-    /// audio bleeding in through the microphone. On for speech capture by
-    /// default; best-effort (silently falls back to raw capture if the device
-    /// doesn't support it).
-    public var voiceProcessing = true
+    /// cancellation, noise suppression, and automatic gain control. AEC would
+    /// subtract speaker output from the captured mic signal (killing system-
+    /// audio bleed), BUT on a capture-only AVAudioEngine with no running output
+    /// node to supply the echo reference, VPIO can deliver *silent* buffers —
+    /// which Whisper then reports as "[BLANK_AUDIO]". So it's OFF by default
+    /// until that's solved properly (needs the output node driven). Best-effort
+    /// when enabled. See DECISIONS.md (2026-06-11 blank-audio regression).
+    public var voiceProcessing = false
 
     public func start() throws {
         guard !isRunning else { return }

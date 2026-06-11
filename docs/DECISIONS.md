@@ -2,6 +2,28 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-11 — Voice-processing AEC disabled (caused "[BLANK_AUDIO]"); marker stripping added
+
+Enabling AVAudioEngine voice processing (`setVoiceProcessingEnabled(true)`) on
+the mic to cancel speaker bleed backfired: on a **capture-only** engine with no
+running output node to supply the echo-cancellation reference, VPIO delivered
+silent buffers, and Whisper reported the silence as the literal marker
+`[BLANK_AUDIO]`. Dictation appeared to "stop working."
+
+Two fixes:
+1. **AEC off by default** (`AudioCapture.voiceProcessing = false`), restoring the
+   exact prior capture path. A correct AEC implementation needs the output node
+   driven; deferred until it can be verified on real hardware. (Note: dictation
+   is mic-only by code regardless — `SystemAudioCapture` is meeting-only — so
+   speaker bleed is acoustic, a minor nuisance vs. a broken core feature.)
+2. **Non-speech marker stripping** (`TranscriptSanitizer`): WhisperKit emits
+   `[BLANK_AUDIO]`, `(silence)`, `[MUSIC]`, etc. as *text*, not tokenizer
+   special tokens, so `skipSpecialTokens` never removed them. The sanitizer
+   drops bracketed/parenthesized chunks whose inner text is a known non-speech
+   marker (preserving legitimate parentheticals), so the literal string can
+   never be inserted again. Pure + unit-tested (the live-capture regression
+   itself isn't unit-testable; this hardens the observable symptom).
+
 ## 2026-06-11 — Default LLM swapped to Qwen3-4B (Apache-2.0) for commercial use
 
 The PRD and the original llama.cpp fallback shipped **Qwen2.5-3B-Instruct**.

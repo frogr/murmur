@@ -1,0 +1,51 @@
+import Foundation
+
+/// Strips the non-speech markers WhisperKit emits when audio has no speech
+/// (e.g. "[BLANK_AUDIO]", "(silence)", "[ Music ]"). These are textual hints,
+/// not tokenizer special tokens, so `skipSpecialTokens` does not remove them —
+/// without this they would be inserted verbatim into the user's document.
+///
+/// Pure and synchronous so it can be unit-tested without the ASR pipeline.
+public enum TranscriptSanitizer {
+    /// Marker words that, when they make up the *entire* bracketed/parenthesized
+    /// chunk, indicate non-speech audio rather than dictated content.
+    static let nonSpeechWords: Set<String> = [
+        "blank_audio", "blank audio", "silence", "silent", "no audio",
+        "inaudible", "unintelligible", "noise", "background noise",
+        "music", "music playing", "applause", "laughter", "laughs",
+        "clears throat", "coughing", "beep", "static"
+    ]
+
+    /// Removes non-speech markers and collapses the whitespace they leave behind.
+    public static func clean(_ text: String) -> String {
+        // Match a [...] or (...) chunk and drop it only if its inner text is a
+        // known non-speech marker — so legitimate parentheticals are preserved.
+        let pattern = #"[\[(]\s*([^\])]*?)\s*[\])]"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let ns = text as NSString
+        var result = ""
+        var cursor = 0
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let inner = ns.substring(with: match.range(at: 1))
+                .lowercased()
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if nonSpeechWords.contains(inner) {
+                // Keep text before this marker; skip the marker itself.
+                result += ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+                cursor = match.range.location + match.range.length
+            }
+        }
+        result += ns.substring(from: cursor)
+
+        // Collapse the doubled spaces / stray spacing left by removals.
+        result = result.replacingOccurrences(
+            of: #"[ \t]{2,}"#, with: " ", options: .regularExpression
+        )
+        result = result.replacingOccurrences(
+            of: #"\s+([,.!?;:])"#, with: "$1", options: .regularExpression
+        )
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
