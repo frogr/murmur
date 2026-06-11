@@ -130,6 +130,12 @@ final class DictationController {
         hotkey.onToggleMeeting = { [weak self] in self?.onToggleMeeting?() }
         hotkey.start()
 
+        // Notch Stop / Cancel controls.
+        hud.setRecordingControls(
+            onStop: { [weak self] in self?.toggleDictation() },
+            onCancel: { [weak self] in self?.cancelDictation() }
+        )
+
         // The always-visible floating mic pill: click it to start/stop.
         applyFloatingMic()
         NotificationCenter.default.addObserver(
@@ -200,10 +206,15 @@ final class DictationController {
             guard let self else { return }
             while !Task.isCancelled, self.state == .recording {
                 let samples = self.capture.snapshotSamples()
-                if samples.count >= Int(AudioCapture.targetSampleRate * Self.streamingMinSeconds) {
-                    // Preview pipeline (tiny model) — decoupled from the final.
+                let sr = AudioCapture.targetSampleRate
+                if samples.count >= Int(sr * Self.streamingMinSeconds),
+                   VoiceActivityGate.containsVoice(samples, sampleRate: sr) {
+                    // Gate out quiet background so the preview shows the user's
+                    // voice, not whatever's bleeding in. Preview pipeline (tiny
+                    // model) is decoupled from the final.
+                    let gated = VoiceActivityGate.gate(samples, sampleRate: sr)
                     let result = try? await self.previewTranscriber.transcribe(
-                        samples: samples, sampleRate: AudioCapture.targetSampleRate
+                        samples: gated, sampleRate: sr
                     )
                     if let result, self.state == .recording {
                         self.hud.showPartial(result.text)
@@ -252,6 +263,20 @@ final class DictationController {
         return cleaned
     }
 
+    /// Discards the in-progress recording without inserting (notch Cancel).
+    func cancelDictation() {
+        guard state == .recording else { return }
+        streamingTask?.cancel()
+        streamingTask = nil
+        _ = capture.stop()
+        if referenceActive {
+            referenceActive = false
+            Task { [referenceCapture] in _ = await referenceCapture.stop() }
+        }
+        state = .idle
+        hud.hide()
+    }
+
     private func endDictation() {
         guard state == .recording else { return }
         // Stop streaming first so its in-flight transcribe doesn't delay the
@@ -272,12 +297,13 @@ final class DictationController {
         let dictionary = DictionaryRefiner(entries: dictionaryStore.load())
         let mode = SettingsStore.shared.get(.modePolicy).mode(for: targetBundleID)
 
-        // Cancel any speaker bleed using the system-audio reference before
-        // transcribing (no-op / raw mic if the feature is off or there's
-        // nothing to cancel).
-        let samples = await echoCancelledSamples(
+        // Clean the audio before transcribing: cancel speaker bleed via the
+        // system-audio reference (no-op if off / nothing to cancel), then gate
+        // out quiet background so only the user's voice is transcribed.
+        let cancelled = await echoCancelledSamples(
             mic: recording.samples, sampleRate: recording.sampleRate
         )
+        let samples = VoiceActivityGate.gate(cancelled, sampleRate: recording.sampleRate)
 
         do {
             let result = try await transcriber.transcribe(

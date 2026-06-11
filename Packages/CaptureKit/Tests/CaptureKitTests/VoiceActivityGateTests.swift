@@ -1,0 +1,62 @@
+import Foundation
+import Testing
+@testable import CaptureKit
+
+struct VoiceActivityGateTests {
+    static let sr = 16_000.0
+
+    final class LCG {
+        var s: UInt64
+        init(_ seed: UInt64) { s = seed }
+        func next() -> Float {
+            s = s &* 6364136223846793005 &+ 1442695040888963407
+            return Float(Int32(truncatingIfNeeded: s >> 32)) / Float(Int32.max)
+        }
+    }
+
+    static func loudVoice(_ count: Int) -> [Float] {
+        (0..<count).map { i in 0.25 * sinf(2 * .pi * 200 * Float(i) / Float(sr)) }
+    }
+
+    static func quietNoise(_ count: Int, seed: UInt64 = 7) -> [Float] {
+        let g = LCG(seed)
+        return (0..<count).map { _ in g.next() * 0.012 } // RMS ≈ 0.007
+    }
+
+    static func energy(_ x: ArraySlice<Float>) -> Float { x.reduce(0) { $0 + $1 * $1 } }
+
+    @Test func gatesQuietBackgroundButKeepsVoice() {
+        let v = Int(0.4 * Self.sr), q = Int(1.0 * Self.sr)
+        let samples = Self.loudVoice(v) + Self.quietNoise(q) + Self.loudVoice(v)
+        let out = VoiceActivityGate.gate(samples, sampleRate: Self.sr)
+
+        // Center of the quiet stretch (past hangover/lookback) is silenced.
+        let center = v + q / 2
+        #expect(abs(out[center]) < 1e-6)
+
+        // The voice up front is preserved.
+        let voiceEnergyIn = Self.energy(samples[0..<v])
+        let voiceEnergyOut = Self.energy(out[0..<v])
+        #expect(voiceEnergyOut > 0.9 * voiceEnergyIn)
+    }
+
+    @Test func leavesUniformQuietSignalUntouched() {
+        // No loud component ⇒ can't tell quiet speech from background ⇒ no gate.
+        let samples = Self.quietNoise(Int(1.0 * Self.sr))
+        let out = VoiceActivityGate.gate(samples, sampleRate: Self.sr)
+        #expect(out == samples)
+    }
+
+    @Test func containsVoiceTrueForLoudSpeech() {
+        #expect(VoiceActivityGate.containsVoice(Self.loudVoice(Int(0.5 * Self.sr)), sampleRate: Self.sr))
+    }
+
+    @Test func containsVoiceFalseForQuietBackground() {
+        #expect(!VoiceActivityGate.containsVoice(Self.quietNoise(Int(0.5 * Self.sr)), sampleRate: Self.sr))
+    }
+
+    @Test func containsVoiceFalseForSilence() {
+        let silence = [Float](repeating: 0, count: Int(0.5 * Self.sr))
+        #expect(!VoiceActivityGate.containsVoice(silence, sampleRate: Self.sr))
+    }
+}

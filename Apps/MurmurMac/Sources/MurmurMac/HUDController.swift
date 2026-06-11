@@ -51,6 +51,10 @@ final class HUDModel: ObservableObject {
     var onDismiss: (() -> Void)?
     /// Click the idle pill to start/stop dictation.
     var onToggleStart: (() -> Void)?
+    /// Stop recording and insert (the notch's Stop button).
+    var onStop: (() -> Void)?
+    /// Discard the in-progress recording without inserting (Cancel button).
+    var onCancel: (() -> Void)?
     /// Dragging the pill to reposition it.
     var onDragBegan: (() -> Void)?
     var onDragChanged: ((CGSize) -> Void)?
@@ -203,11 +207,18 @@ final class HUDController {
         return CGPoint(x: frame.midX, y: frame.maxY - 3)
     }
 
+    /// Wires the in-recording controls (Stop / Cancel) shown in the notch.
+    func setRecordingControls(onStop: @escaping () -> Void, onCancel: @escaping () -> Void) {
+        model.onStop = onStop
+        model.onCancel = onCancel
+    }
+
     func show() {
         cancelAutoHide()
         stopProximityTracking()
         model.reset()
-        panel.ignoresMouseEvents = true
+        // Interactive while recording so the Stop / Cancel buttons work.
+        panel.ignoresMouseEvents = false
         recordingStart = Date()
         startElapsedTimer()
         layout()
@@ -322,9 +333,9 @@ final class HUDController {
         // Fixed zone sized for the grown pill; the pill scales smoothly within
         // it (so growth is in-place, not a panel resize).
         case .idle: width = 190
-        // Widen while streaming live text so a useful tail is visible.
-        case .listening: width = model.partial.isEmpty ? 300 : 460
-        default: width = 300
+        // Widen while streaming live text so a useful tail is visible; the
+        // recording row also carries the Stop / Cancel controls.
+        case .listening, .transcribing: width = model.partial.isEmpty ? 360 : 470
         }
         let height: CGFloat = model.phase == .idle ? 54 : max(54, fitting.height)
         guard let screen = NSScreen.main else {
@@ -409,24 +420,22 @@ struct NotchView: View {
         VStack(spacing: 7) {
             // The recording indicator stays put; the live transcript appears
             // underneath it (it doesn't replace the waveform).
-            HStack(spacing: 12) {
+            HStack(spacing: 11) {
                 RecordingDot()
                 WaveformView(levels: model.levels, gradient: true)
                 Text(timeString(model.elapsed))
                     .font(.system(.callout, design: .rounded).monospacedDigit().weight(.semibold))
                     .foregroundStyle(MurmurTheme.accent)
+                CancelButton { model.onCancel?() }
+                StopButton { model.onStop?() }
             }
             if !model.partial.isEmpty {
-                Text(model.partial)
-                    .font(.system(.subheadline, design: .rounded).weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .truncationMode(.head)
-                    .frame(maxWidth: 420, alignment: .leading)
+                PreviewLine(text: model.partial)
+                    .frame(maxWidth: 430)
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 16)
         .padding(.vertical, model.partial.isEmpty ? 0 : 11)
         .frame(minHeight: 54)
         .background(activeListeningBackground)
@@ -443,38 +452,45 @@ struct NotchView: View {
                 .fill(.ultraThinMaterial)
                 .overlay(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(MurmurTheme.brandGradient, lineWidth: 1.1)
-                        .opacity(0.7)
+                        .strokeBorder(MurmurTheme.accent.opacity(0.22), lineWidth: 0.75)
                 )
-                .shadow(color: MurmurTheme.accent.opacity(0.26), radius: 14, y: 4)
+                .shadow(color: MurmurTheme.accent.opacity(0.16), radius: 16, y: 5)
         }
     }
 
     private var transcribing: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "waveform")
-                .symbolEffect(.variableColor.iterative, options: .repeating)
-                .foregroundStyle(MurmurTheme.accent)
-                .font(.system(size: 15, weight: .semibold))
-            Text("Transcribing…")
-                .font(.system(.callout, design: .rounded).weight(.medium))
-                .foregroundStyle(.primary)
+        VStack(spacing: 7) {
+            HStack(spacing: 10) {
+                Image(systemName: "waveform")
+                    .symbolEffect(.variableColor.iterative, options: .repeating)
+                    .foregroundStyle(MurmurTheme.accent)
+                    .font(.system(size: 15, weight: .semibold))
+                Text("Transcribing…")
+                    .font(.system(.callout, design: .rounded).weight(.medium))
+                    .foregroundStyle(.primary)
+            }
+            // Keep the last preview visible so it never looks frozen.
+            if !model.partial.isEmpty {
+                PreviewLine(text: model.partial)
+                    .frame(maxWidth: 430)
+                    .opacity(0.6)
+            }
         }
         .padding(.horizontal, 20)
-        .frame(height: 54)
-        .background(activeBackground)
+        .padding(.vertical, model.partial.isEmpty ? 0 : 11)
+        .frame(minHeight: 54)
+        .background(activeListeningBackground)
     }
 
     /// Shared branded capsule surface for the active (recording/transcribing)
-    /// states: frosted fill, gradient hairline, and a soft brand glow.
+    /// states: frosted fill, a soft hairline, and a gentle brand glow.
     private var activeBackground: some View {
         Capsule()
             .fill(.ultraThinMaterial)
             .overlay(
-                Capsule().strokeBorder(MurmurTheme.brandGradient, lineWidth: 1.2)
-                    .opacity(0.7)
+                Capsule().strokeBorder(.white.opacity(0.10), lineWidth: 0.75)
             )
-            .shadow(color: MurmurTheme.accent.opacity(0.28), radius: 14, y: 4)
+            .shadow(color: MurmurTheme.accent.opacity(0.16), radius: 14, y: 4)
     }
 
     private var result: some View {
@@ -559,26 +575,106 @@ struct NotchView: View {
     }
 }
 
+/// A centered, symmetric waveform that gently "breathes" when the input is
+/// quiet (so it reads as alive and listening, not a flat dotted line) and
+/// spikes with the voice.
 struct WaveformView: View {
     let levels: [Float]
     var gradient: Bool = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: 2.5) {
-            ForEach(levels.indices, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(barStyle)
-                    .frame(width: 3, height: max(3, CGFloat(levels[index]) * 30))
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .center, spacing: 2.5) {
+                ForEach(levels.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(barStyle)
+                        .frame(width: 3, height: height(index, t))
+                }
             }
+            .frame(height: 26)
         }
-        .animation(.linear(duration: 0.05), value: levels)
-        .frame(height: 32)
+    }
+
+    private func height(_ index: Int, _ time: TimeInterval) -> CGFloat {
+        // A travelling low-amplitude sine keeps the bars alive when quiet.
+        let shimmer = 3.0 + 2.0 * (0.5 + 0.5 * sin(time * 3.2 + Double(index) * 0.55))
+        let voice = CGFloat(levels[index]) * 26
+        return max(CGFloat(shimmer), voice)
     }
 
     private var barStyle: AnyShapeStyle {
         gradient
             ? AnyShapeStyle(MurmurTheme.brandGradient)
             : AnyShapeStyle(.primary.opacity(0.8))
+    }
+}
+
+/// Tail-of-text live preview with a soft leading fade (no hard "…"), so the
+/// most recent words read cleanly as they stream in.
+struct PreviewLine: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(.subheadline, design: .rounded).weight(.medium))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .black, location: 0.14),
+                        .init(color: .black, location: 1)
+                    ],
+                    startPoint: .leading, endPoint: .trailing
+                )
+            )
+    }
+}
+
+/// Primary "stop & insert" control shown while recording.
+struct StopButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(MurmurTheme.brandGradient)
+                    .frame(width: 26, height: 26)
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(.white)
+                    .frame(width: 9, height: 9)
+            }
+            .scaleEffect(hovering ? 1.08 : 1)
+            .shadow(color: MurmurTheme.accent.opacity(0.45), radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Stop & insert")
+    }
+}
+
+/// Subtle "discard" control shown while recording.
+struct CancelButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(.primary.opacity(hovering ? 0.12 : 0.06)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Cancel (discard)")
     }
 }
 
