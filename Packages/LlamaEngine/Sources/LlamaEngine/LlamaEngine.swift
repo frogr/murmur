@@ -3,11 +3,11 @@ import llama
 import MurmurCore
 import RefineKit
 
-/// llama.cpp-backed LLM engine running a local GGUF model (Qwen2.5-3B
-/// Instruct 4-bit by default). Fallback for machines/builds without Apple
-/// Foundation Models. Actor: llama contexts are not thread-safe.
+/// llama.cpp-backed LLM engine running a local GGUF model (Qwen3-4B 4-bit by
+/// default). Fallback for machines/builds without Apple Foundation Models.
+/// Actor: llama contexts are not thread-safe.
 public actor LlamaEngine: LLMEngine {
-    public nonisolated let engineName = "Qwen2.5 3B (llama.cpp)"
+    public nonisolated let engineName = "Qwen3 4B (llama.cpp)"
 
     private var model: OpaquePointer?
     private var loadedModelPath: String?
@@ -57,8 +57,29 @@ public actor LlamaEngine: LLMEngine {
         try prepare()
         guard let model else { throw LLMEngineError.unavailable }
 
-        let prompt = try applyChatTemplate(model: model, system: system, user: user)
-        return try generate(model: model, prompt: prompt)
+        // Qwen3 is a hybrid reasoning model that emits a <think>…</think> trace
+        // by default. For deterministic, low-latency cleanup we don't want any
+        // reasoning: the `/no_think` soft switch disables it, and we strip any
+        // residual think block defensively (the template still emits an empty
+        // one even when thinking is off).
+        let prompt = try applyChatTemplate(model: model, system: system + "\n/no_think", user: user)
+        let raw = try generate(model: model, prompt: prompt)
+        return Self.stripThinking(raw)
+    }
+
+    /// Removes a leading `<think>…</think>` block (including the empty block
+    /// Qwen3 emits with thinking disabled) and trims surrounding whitespace.
+    static func stripThinking(_ text: String) -> String {
+        guard let close = text.range(of: "</think>") else {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        // Only treat it as a think block if the opening tag (or nothing but
+        // whitespace) precedes the close — avoids eating legitimate content.
+        let head = text[text.startIndex..<close.lowerBound]
+        if head.contains("<think>") || head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return String(text[close.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Frees the model. Call before process exit: ggml's Metal teardown

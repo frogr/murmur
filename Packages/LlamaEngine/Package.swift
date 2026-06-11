@@ -25,6 +25,10 @@ let package = Package(
             name: "llama-smoke",
             dependencies: ["LlamaEngine"]
         ),
+        .testTarget(
+            name: "LlamaEngineTests",
+            dependencies: ["LlamaEngine"]
+        ),
         // Populated by scripts/fetch-llama.sh (pinned llama.cpp release).
         .binaryTarget(name: "llama", path: "llama.xcframework")
     ]

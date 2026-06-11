@@ -33,8 +33,8 @@ LLM LAYER
 
 - Default: Apple Foundation Models framework (macOS/iOS 26) when available —
   free on-device inference, use guided generation for structured cleanup
-- Fallback (macOS): MLX Swift running Qwen2.5-3B-Instruct 4-bit (or comparable),
-  downloadable in settings like ASR models
+- Fallback (macOS): llama.cpp running Qwen3-4B 4-bit, Apache-2.0 (or
+  comparable), downloadable in settings like ASR models
 - LLM jobs: filler/false-start cleanup, punctuation, "smart formatting" modes
   (prose / bullets / email tone), all behind TextRefiner so the chain works
   identically with LLM off

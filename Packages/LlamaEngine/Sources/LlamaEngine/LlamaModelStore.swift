@@ -3,13 +3,15 @@ import MurmurCore
 
 /// The GGUF model the fallback engine runs, plus where it lives on disk.
 public enum LlamaModelStore {
-    /// Qwen2.5-3B-Instruct 4-bit, per the PRD's LLM layer. Official Qwen
-    /// GGUF build, ~2.1 GB.
-    public static let modelFileName = "qwen2.5-3b-instruct-q4_k_m.gguf"
-    public static let modelDisplayName = "Qwen2.5 3B Instruct (4-bit)"
-    public static let approximateSize = "~2.1 GB"
+    /// Qwen3-4B 4-bit. Official Qwen GGUF build, ~2.5 GB. Apache-2.0 licensed
+    /// (commercial use permitted) — unlike Qwen2.5's 3B/72B sizes, which ship
+    /// under the non-commercial Qwen Research License. Run with thinking
+    /// disabled (see LlamaEngine) for fast, deterministic cleanup.
+    public static let modelFileName = "Qwen3-4B-Q4_K_M.gguf"
+    public static let modelDisplayName = "Qwen3 4B (4-bit)"
+    public static let approximateSize = "~2.5 GB"
     public static let downloadURL = URL(
-        string: "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf"
+        string: "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf"
     )!
 
     public static func modelsRoot(appSupport: URL? = nil) -> URL {

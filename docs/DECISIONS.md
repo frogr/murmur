@@ -2,6 +2,31 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-11 — Default LLM swapped to Qwen3-4B (Apache-2.0) for commercial use
+
+The PRD and the original llama.cpp fallback shipped **Qwen2.5-3B-Instruct**.
+That specific size is a licensing trap: Qwen2.5's 3B and 72B checkpoints are
+released under the **Qwen Research License (non-commercial)**, while the other
+sizes got Apache-2.0. Murmur is heading for paid distribution, so a flagship
+feature depending on a non-commercial model is a real blocker — even though the
+user downloads the GGUF at runtime rather than us redistributing it.
+
+New default: **Qwen3-4B** (`Qwen/Qwen3-4B-GGUF`, `Qwen3-4B-Q4_K_M.gguf`,
+~2.5 GB), which is **Apache-2.0** (commercial use permitted) and an official,
+ungated Qwen GGUF on the same llama.cpp path — a one-URL/filename change.
+
+One wrinkle: Qwen3 is a *hybrid reasoning* model that emits a `<think>…</think>`
+trace by default, which would corrupt cleanup output and add latency. We run it
+with thinking off — the `/no_think` soft switch appended to the system prompt —
+and strip any residual think block in `LlamaEngine.stripThinking` (the template
+still emits an empty block even with thinking disabled). Cleanup stays fast and
+deterministic (greedy decode). The `LLMEngine` seam is unchanged.
+
+(Alternatives considered: Qwen3-1.7B-GGUF — Apache-2.0 but Qwen only ships a
+Q8_0 build, ~1.8 GB, and it's a weaker model; Llama 3.2 3B — fine commercially
+under its community license but the official GGUF repo is gated, breaking the
+no-auth runtime download. Qwen3-4B is the clean, ungated, Apache-2.0 pick.)
+
 ## 2026-06-11 — Single insertion instead of fast-insert-then-upgrade
 
 The PRD's M8 flow inserts the rule-cleaned text immediately, then offers a
@@ -42,8 +67,9 @@ this machine force deviations in *engine plumbing*, not behavior:
    (`xcrun metal` does not exist here). Instead the fallback engine is
    llama.cpp via its official prebuilt xcframework (pinned release,
    sha256-verified by `scripts/fetch-llama.sh`), running the same
-   PRD-named model: Qwen2.5-3B-Instruct 4-bit (GGUF q4_k_m, official Qwen
-   build), downloadable in Settings like the ASR models. Same architecture
+   PRD-named model (later swapped to Qwen3-4B for licensing — see the
+   2026-06-11 entry above), a GGUF q4_k_m official Qwen build downloadable in
+   Settings like the ASR models. Same architecture
    seam (`LLMEngine` protocol behind `LLMRefiner`/`TextRefiner`), so an
    MLXEngine can be swapped in later without touching the chain.
 

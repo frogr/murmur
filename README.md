@@ -78,7 +78,7 @@ together. Anything with logic lives in a package, UI-only glue lives in
 | `CaptureKit` | AVAudioEngine capture, level metering, input-device selection, mic permission |
 | `TranscribeKit` | `Transcriber` protocol; WhisperKit + Apple Speech implementations; model catalog/download |
 | `RefineKit` | `TextRefiner` pipeline: `RuleRefiner`, `DictionaryRefiner`, `LLMRefiner` (+ `LLMEngine` protocol, prompts, Foundation Models engine) |
-| `LlamaEngine` | llama.cpp-backed `LLMEngine` (Qwen2.5-3B GGUF), model downloader |
+| `LlamaEngine` | llama.cpp-backed `LLMEngine` (Qwen3-4B GGUF, Apache-2.0), model downloader |
 | `InsertKit` | Text/image/file insertion at cursor (pasteboard + synthetic ⌘V, clipboard restore), Accessibility permission |
 | `ClipKit` | Clipboard history: pasteboard polling, classification, concealed-type exclusion, GRDB/SQLite store, search/pins/retention |
 | `Apps/MurmurMac` | Menu bar shell: status item, HUD, panels, settings windows, controllers wiring packages together |
