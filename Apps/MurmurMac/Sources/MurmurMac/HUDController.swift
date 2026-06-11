@@ -7,6 +7,12 @@ extension SettingKey where Value == Bool {
     static let showFloatingMic = SettingKey<Bool>("showFloatingMic", default: true)
 }
 
+extension SettingKey where Value == String {
+    /// Remembered position of the floating pill, stored as "x,y" of its
+    /// top-center anchor in screen coordinates.
+    static let floatingMicAnchor = SettingKey<String>("floatingMicAnchor", default: "")
+}
+
 extension Notification.Name {
     /// Posted when the "Show floating mic" setting changes, so the live HUD
     /// can reconfigure without a relaunch.
@@ -37,10 +43,17 @@ final class HUDModel: ObservableObject {
     var onInsert: (() -> Void)?
     /// Swap the inserted text for the AI version.
     var onUseAI: (() -> Void)?
-    /// Dismiss the notch immediately (close button).
+    /// Dismiss the notch immediately (close button / swipe up).
     var onDismiss: (() -> Void)?
     /// Click the idle pill to start/stop dictation.
     var onToggleStart: (() -> Void)?
+    /// Dragging the pill to reposition it.
+    var onDragBegan: (() -> Void)?
+    var onDragChanged: ((CGSize) -> Void)?
+    var onDragEnded: (() -> Void)?
+    /// 0 = far (compact), 1 = cursor on it (fully grown). Drives the smooth,
+    /// in-place "Dynamic Island" growth of the idle pill.
+    @Published var proximity: CGFloat = 0
 
     enum Phase: Equatable {
         /// Always-visible resting state: a compact pill you click to dictate.
@@ -84,6 +97,10 @@ final class HUDController {
     private var recordingStart: Date?
     /// When on, the notch never fully hides — it rests as a clickable pill.
     private(set) var persistent = false
+    /// Top-center anchor (screen coords) the notch hangs from. Nil = default
+    /// top-center under the menu bar. Set by dragging the pill; persisted.
+    private var anchor: CGPoint?
+    private var dragStartAnchor: CGPoint?
 
     init() {
         panel = NSPanel(
@@ -95,17 +112,90 @@ final class HUDController {
         panel.level = .statusBar
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // No window-level shadow: on a borderless transparent panel it renders
+        // as an ugly hard rectangular edge around the rounded content. The
+        // SwiftUI views supply their own soft shadows instead.
+        panel.hasShadow = false
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
         let host = FirstMouseHostingView(rootView: NotchView(model: model))
         host.autoresizingMask = [.width, .height]
         panel.contentView = host
+        loadAnchor()
+        model.onDragBegan = { [weak self] in self?.beginDrag() }
+        model.onDragChanged = { [weak self] t in self?.drag(by: t) }
+        model.onDragEnded = { [weak self] in self?.endDrag() }
+    }
+
+    private var isDragging = false
+    private var proximityTimer: Timer?
+    /// Cursor distance (pt) at which the idle pill starts growing.
+    private static let proximityRadius: CGFloat = 130
+
+    /// Polls the cursor while idle so the pill grows continuously as it nears,
+    /// and lets clicks pass through the (transparent) panel when the cursor is
+    /// far away.
+    private func startProximityTracking() {
+        stopProximityTracking()
+        proximityTimer = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateProximity() }
+        }
+    }
+
+    private func stopProximityTracking() {
+        proximityTimer?.invalidate()
+        proximityTimer = nil
+    }
+
+    private func updateProximity() {
+        guard model.phase == .idle else { return }
+        let center = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
+        let mouse = NSEvent.mouseLocation
+        let distance = hypot(mouse.x - center.x, mouse.y - center.y)
+        let p = isDragging ? 1 : max(0, min(1, 1 - distance / Self.proximityRadius))
+        if abs(p - model.proximity) > 0.001 {
+            model.proximity = p
+        }
+        // Pass clicks through when the cursor isn't near the pill.
+        panel.ignoresMouseEvents = (p <= 0.001) && !isDragging
+    }
+
+    // MARK: - Drag / position
+
+    private func loadAnchor() {
+        let raw = SettingsStore.shared.get(.floatingMicAnchor)
+        let parts = raw.split(separator: ",").compactMap { Double($0) }
+        if parts.count == 2 { anchor = CGPoint(x: parts[0], y: parts[1]) }
+    }
+
+    private func beginDrag() {
+        isDragging = true
+        dragStartAnchor = anchor ?? defaultAnchor()
+    }
+
+    private func drag(by translation: CGSize) {
+        let start = dragStartAnchor ?? defaultAnchor()
+        // SwiftUI drag: +y is down. Screen coords: +y is up.
+        anchor = CGPoint(x: start.x + translation.width, y: start.y - translation.height)
+        layout()
+    }
+
+    private func endDrag() {
+        isDragging = false
+        dragStartAnchor = nil
+        guard let a = anchor else { return }
+        SettingsStore.shared.set(.floatingMicAnchor, to: "\(Int(a.x)),\(Int(a.y))")
+    }
+
+    private func defaultAnchor() -> CGPoint {
+        let frame = NSScreen.main?.visibleFrame ?? .zero
+        return CGPoint(x: frame.midX, y: frame.maxY - 3)
     }
 
     func show() {
         cancelAutoHide()
+        stopProximityTracking()
         model.reset()
         panel.ignoresMouseEvents = true
         recordingStart = Date()
@@ -155,6 +245,7 @@ final class HUDController {
     func hide() {
         cancelAutoHide()
         stopElapsedTimer()
+        stopProximityTracking()
         if persistent {
             // Rest as the clickable idle pill instead of disappearing.
             showIdle()
@@ -172,6 +263,7 @@ final class HUDController {
         if enabled {
             if model.phase == .idle || model.phase == .listening { showIdle() }
         } else if model.phase == .idle {
+            stopProximityTracking()
             panel.ignoresMouseEvents = true
             panel.orderOut(nil)
         }
@@ -186,10 +278,12 @@ final class HUDController {
         }
         cancelAutoHide()
         stopElapsedTimer()
+        model.proximity = 0
         model.phase = .idle
-        panel.ignoresMouseEvents = false
+        panel.ignoresMouseEvents = true
         layout()
         panel.orderFrontRegardless()
+        startProximityTracking()
     }
 
     func push(level: Float) {
@@ -205,20 +299,23 @@ final class HUDController {
         let width: CGFloat
         switch model.phase {
         case .result: width = max(360, fitting.width)
-        case .idle: width = 168
+        // Fixed zone sized for the grown pill; the pill scales smoothly within
+        // it (so growth is in-place, not a panel resize).
+        case .idle: width = 190
         default: width = 300
         }
-        let height = model.phase == .idle ? 46 : max(54, fitting.height)
+        let height: CGFloat = model.phase == .idle ? 54 : max(54, fitting.height)
         guard let screen = NSScreen.main else {
             panel.setContentSize(NSSize(width: width, height: height))
             return
         }
         let frame = screen.visibleFrame
+        let a = anchor ?? defaultAnchor()
+        // Clamp the top-center anchor so the panel stays fully on screen.
+        let cx = min(max(a.x, frame.minX + width / 2), frame.maxX - width / 2)
+        let topY = min(max(a.y, frame.minY + height), frame.maxY)
         panel.setContentSize(NSSize(width: width, height: height))
-        panel.setFrameOrigin(NSPoint(
-            x: frame.midX - width / 2,
-            y: frame.maxY - height - 8
-        ))
+        panel.setFrameOrigin(NSPoint(x: cx - width / 2, y: topY - height))
     }
 
     // MARK: - Timers
@@ -257,6 +354,7 @@ final class HUDController {
 
 struct NotchView: View {
     @ObservedObject var model: HUDModel
+    @State private var dragOffset: CGFloat = 0
 
     var body: some View {
         Group {
@@ -276,36 +374,53 @@ struct NotchView: View {
     }
 
     private var idle: some View {
-        IdlePill { model.onToggleStart?() }
+        IdlePill(
+            proximity: model.proximity,
+            onTap: { model.onToggleStart?() },
+            onDragBegan: { model.onDragBegan?() },
+            onDragChanged: { model.onDragChanged?($0) },
+            onDragEnded: { model.onDragEnded?() }
+        )
     }
 
     private var listening: some View {
         HStack(spacing: 12) {
-            Circle()
-                .fill(.red)
-                .frame(width: 9, height: 9)
-            WaveformView(levels: model.levels)
+            RecordingDot()
+            WaveformView(levels: model.levels, gradient: true)
             Text(timeString(model.elapsed))
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.system(.callout, design: .rounded).monospacedDigit().weight(.semibold))
+                .foregroundStyle(MurmurTheme.accent)
         }
         .padding(.horizontal, 18)
         .frame(height: 54)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+        .background(activeBackground)
     }
 
     private var transcribing: some View {
         HStack(spacing: 10) {
-            ProgressView().controlSize(.small)
+            Image(systemName: "waveform")
+                .symbolEffect(.variableColor.iterative, options: .repeating)
+                .foregroundStyle(MurmurTheme.accent)
+                .font(.system(size: 15, weight: .semibold))
             Text("Transcribing…")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .font(.system(.callout, design: .rounded).weight(.medium))
+                .foregroundStyle(.primary)
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 20)
         .frame(height: 54)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+        .background(activeBackground)
+    }
+
+    /// Shared branded capsule surface for the active (recording/transcribing)
+    /// states: frosted fill, gradient hairline, and a soft brand glow.
+    private var activeBackground: some View {
+        Capsule()
+            .fill(.ultraThinMaterial)
+            .overlay(
+                Capsule().strokeBorder(MurmurTheme.brandGradient, lineWidth: 1.2)
+                    .opacity(0.7)
+            )
+            .shadow(color: MurmurTheme.accent.opacity(0.28), radius: 14, y: 4)
     }
 
     private var result: some View {
@@ -371,6 +486,17 @@ struct NotchView: View {
                 .strokeBorder(MurmurTheme.accent.opacity(0.25), lineWidth: 0.75)
         )
         .shadow(color: MurmurTheme.accent.opacity(0.18), radius: 18, y: 6)
+        .offset(y: dragOffset)
+        .gesture(
+            DragGesture(minimumDistance: 12)
+                .onChanged { v in if v.translation.height < 0 { dragOffset = v.translation.height } }
+                .onEnded { v in
+                    if v.translation.height < -24 {
+                        model.onDismiss?()
+                    }
+                    dragOffset = 0
+                }
+        )
     }
 
     private func timeString(_ t: TimeInterval) -> String {
@@ -381,63 +507,118 @@ struct NotchView: View {
 
 struct WaveformView: View {
     let levels: [Float]
+    var gradient: Bool = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 2.5) {
             ForEach(levels.indices, id: \.self) { index in
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(.primary.opacity(0.8))
+                    .fill(barStyle)
                     .frame(width: 3, height: max(3, CGFloat(levels[index]) * 30))
             }
         }
         .animation(.linear(duration: 0.05), value: levels)
         .frame(height: 32)
     }
+
+    private var barStyle: AnyShapeStyle {
+        gradient
+            ? AnyShapeStyle(MurmurTheme.brandGradient)
+            : AnyShapeStyle(.primary.opacity(0.8))
+    }
 }
 
-/// The always-visible resting pill: click to start dictating.
-struct IdlePill: View {
-    let action: () -> Void
-    @State private var hovering = false
-
-    private let bars: [CGFloat] = [8, 14, 20, 12, 16]
+/// A pulsing red recording indicator.
+struct RecordingDot: View {
+    @State private var animate = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                ZStack {
-                    Circle()
-                        .fill(MurmurTheme.brandGradient)
-                        .frame(width: 26, height: 26)
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white)
-                }
-                if hovering {
-                    Text("Click to talk")
-                        .font(.system(.callout, design: .rounded).weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .transition(.opacity)
-                } else {
-                    HStack(spacing: 3) {
-                        ForEach(bars.indices, id: \.self) { i in
-                            Capsule()
-                                .fill(MurmurTheme.accent.opacity(0.85))
-                                .frame(width: 3, height: bars[i])
-                        }
+        ZStack {
+            Circle().fill(.red).frame(width: 10, height: 10)
+            Circle()
+                .stroke(.red.opacity(0.5), lineWidth: 4)
+                .frame(width: 10, height: 10)
+                .scaleEffect(animate ? 2.4 : 1)
+                .opacity(animate ? 0 : 0.7)
+        }
+        .onAppear {
+            withAnimation(.easeOut(duration: 1.1).repeatForever(autoreverses: false)) {
+                animate = true
+            }
+        }
+    }
+}
+
+/// The always-visible resting pill: small and tucked under the menu bar,
+/// growing as the cursor nears it. Click to dictate, drag to reposition.
+struct IdlePill: View {
+    /// 0 = compact resting pill, 1 = fully grown (cursor on it).
+    let proximity: CGFloat
+    let onTap: () -> Void
+    let onDragBegan: () -> Void
+    let onDragChanged: (CGSize) -> Void
+    let onDragEnded: () -> Void
+
+    @State private var dragging = false
+
+    private let bars: [CGFloat] = [5, 9, 6]
+    /// Eased so the pill stays small until the cursor is fairly close, then
+    /// blooms — the Dynamic-Island feel.
+    private var t: CGFloat { proximity * proximity * (3 - 2 * proximity) }
+
+    var body: some View {
+        pill
+            .scaleEffect(0.78 + 0.22 * t, anchor: .center)
+            .contentShape(Capsule())
+            .onTapGesture { onTap() }
+            .gesture(
+                DragGesture(minimumDistance: 6)
+                    .onChanged { v in
+                        if !dragging { dragging = true; onDragBegan() }
+                        onDragChanged(v.translation)
+                    }
+                    .onEnded { _ in dragging = false; onDragEnded() }
+            )
+            .help("Click to dictate · drag to move")
+            .animation(.spring(response: 0.32, dampingFraction: 0.74), value: t)
+    }
+
+    private var expanded: Bool { t > 0.55 }
+
+    private var pill: some View {
+        HStack(spacing: 5 + 2 * t) {
+            ZStack {
+                Circle()
+                    .fill(MurmurTheme.brandGradient)
+                    .frame(width: 16 + 6 * t, height: 16 + 6 * t)
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 8 + 3 * t, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            if expanded {
+                Text("Click to talk")
+                    .font(.system(.callout, design: .rounded).weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .fixedSize()
+                    .transition(.opacity)
+            } else {
+                HStack(spacing: 2) {
+                    ForEach(bars.indices, id: \.self) { i in
+                        Capsule()
+                            .fill(MurmurTheme.accent.opacity(0.75))
+                            .frame(width: 2, height: bars[i])
                     }
                 }
+                .transition(.opacity)
             }
-            .padding(.horizontal, 13)
-            .frame(height: 40)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(MurmurTheme.accent.opacity(hovering ? 0.65 : 0.3), lineWidth: 1))
-            .shadow(color: MurmurTheme.accent.opacity(hovering ? 0.4 : 0.2), radius: hovering ? 12 : 7, y: 3)
-            .scaleEffect(hovering ? 1.05 : 1)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
-        .padding(6)
+        .padding(.horizontal, 8 + 5 * t)
+        .frame(height: 22 + 12 * t)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(
+            Capsule().strokeBorder(MurmurTheme.brandGradient, lineWidth: 0.75 + 0.5 * t)
+                .opacity(0.4 + 0.4 * t)
+        )
+        .shadow(color: MurmurTheme.accent.opacity(0.4 * t), radius: 12, y: 3)
     }
 }
