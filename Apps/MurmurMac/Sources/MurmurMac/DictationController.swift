@@ -72,12 +72,12 @@ final class DictationController {
     /// Don't re-transcribe until at least this much audio has accumulated.
     private static let streamingMinSeconds: Double = 0.6
     /// Pause between rolling re-transcriptions of the preview window.
-    private static let streamingIntervalMS: UInt64 = 850
+    private static let streamingIntervalMS: UInt64 = 450
     /// The preview re-transcribes at most this much trailing audio per pass;
     /// once the window grows past this, the last transcribed tail is frozen
-    /// as committed text and the window restarts after it. Keeps preview
-    /// latency constant however long the recording runs.
-    private static let previewWindowSeconds: Double = 12
+    /// as committed text and the window restarts after it. Smaller window =
+    /// faster passes = snappier streaming, at any recording length.
+    private static let previewWindowSeconds: Double = 8
     private var committedPreview = ""
     private var previewCursor = 0
     /// The most recent tail transcription and the sample index it covered up

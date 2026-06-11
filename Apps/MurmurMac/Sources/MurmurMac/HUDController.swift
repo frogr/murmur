@@ -333,9 +333,9 @@ final class HUDController {
         // Fixed zone sized for the grown pill; the pill scales smoothly within
         // it (so growth is in-place, not a panel resize).
         case .idle: width = 190
-        // Widen while streaming live text so a useful tail is visible; the
-        // recording row also carries the Stop / Cancel controls.
-        case .listening, .transcribing: width = model.partial.isEmpty ? 380 : 470
+        // One constant size while live — the preview line is reserved from
+        // the start, so nothing morphs when text arrives.
+        case .listening, .transcribing: width = 400
         }
         let height: CGFloat = model.phase == .idle ? 54 : max(54, fitting.height)
         guard let screen = NSScreen.main else {
@@ -434,8 +434,8 @@ struct NotchView: View {
 
     private var listening: some View {
         VStack(spacing: 8) {
-            // The recording indicator stays put; the live transcript appears
-            // underneath it (it doesn't replace the waveform).
+            // The recording indicator stays put; the live transcript streams
+            // underneath it.
             HStack(spacing: 11) {
                 RecordingDot()
                 WaveformView(levels: model.levels, gradient: true)
@@ -446,16 +446,13 @@ struct NotchView: View {
                 CancelButton { model.onCancel?() }
                 StopButton { model.onStop?() }
             }
-            if !model.partial.isEmpty {
-                PreviewLine(text: model.partial)
-                    .transition(.opacity)
-            }
+            // Always reserved — the bubble takes its full shape immediately
+            // instead of morphing when the first words arrive.
+            PreviewLine(text: model.partial)
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, model.partial.isEmpty ? 0 : 12)
-        .frame(minHeight: 54)
+        .padding(.vertical, 12)
         .background(activeSurface)
-        .animation(.easeInOut(duration: 0.18), value: model.partial.isEmpty)
     }
 
     private var transcribing: some View {
@@ -470,14 +467,11 @@ struct NotchView: View {
                     .foregroundStyle(.primary)
             }
             // Keep the last preview visible so it never looks frozen.
-            if !model.partial.isEmpty {
-                PreviewLine(text: model.partial)
-                    .opacity(0.6)
-            }
+            PreviewLine(text: model.partial)
+                .opacity(0.6)
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, model.partial.isEmpty ? 0 : 12)
-        .frame(minHeight: 54)
+        .padding(.vertical, 12)
         .background(activeSurface)
     }
 
@@ -617,15 +611,18 @@ struct WaveformView: View {
 }
 
 /// Tail-of-text live preview with a soft leading fade (no hard "…"), so the
-/// most recent words read cleanly as they stream in.
+/// most recent words read cleanly as they stream in. Head truncation is
+/// essential: SwiftUI's default trailing truncation would freeze the display
+/// on the transcript's beginning and hide every new word once the line fills.
 struct PreviewLine: View {
     let text: String
 
     var body: some View {
-        Text(text)
+        Text(text.isEmpty ? " " : text)
             .font(.system(.subheadline, design: .rounded).weight(.medium))
             .foregroundStyle(.primary)
             .lineLimit(1)
+            .truncationMode(.head)
             .frame(maxWidth: .infinity, alignment: .trailing)
             .mask(
                 LinearGradient(
