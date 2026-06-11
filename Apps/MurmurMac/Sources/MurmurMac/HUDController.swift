@@ -100,7 +100,6 @@ final class HUDController {
     /// Top-center anchor (screen coords) the notch hangs from. Nil = default
     /// top-center under the menu bar. Set by dragging the pill; persisted.
     private var anchor: CGPoint?
-    private var dragStartAnchor: CGPoint?
 
     init() {
         panel = NSPanel(
@@ -169,21 +168,27 @@ final class HUDController {
         if parts.count == 2 { anchor = CGPoint(x: parts[0], y: parts[1]) }
     }
 
+    private var grabOffset: CGSize = .zero
+
     private func beginDrag() {
         isDragging = true
-        dragStartAnchor = anchor ?? defaultAnchor()
+        // Offset between the cursor and the anchor at grab time. Dragging then
+        // tracks the absolute cursor position (NSEvent.mouseLocation) rather
+        // than the gesture's relative translation — moving the window would
+        // otherwise shift the gesture's own frame and make it oscillate.
+        let a = anchor ?? defaultAnchor()
+        let mouse = NSEvent.mouseLocation
+        grabOffset = CGSize(width: mouse.x - a.x, height: mouse.y - a.y)
     }
 
     private func drag(by translation: CGSize) {
-        let start = dragStartAnchor ?? defaultAnchor()
-        // SwiftUI drag: +y is down. Screen coords: +y is up.
-        anchor = CGPoint(x: start.x + translation.width, y: start.y - translation.height)
+        let mouse = NSEvent.mouseLocation
+        anchor = CGPoint(x: mouse.x - grabOffset.width, y: mouse.y - grabOffset.height)
         layout()
     }
 
     private func endDrag() {
         isDragging = false
-        dragStartAnchor = nil
         guard let a = anchor else { return }
         SettingsStore.shared.set(.floatingMicAnchor, to: "\(Int(a.x)),\(Int(a.y))")
     }

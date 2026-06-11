@@ -4,12 +4,12 @@ import SwiftUI
 /// reusable surface styles so the whole app reads as a designed product, not
 /// stock Mac chrome.
 enum MurmurTheme {
-    /// Primary brand accent — a deep indigo-violet ("murmur" = a soft voice).
-    static let accent = Color(red: 0.45, green: 0.34, blue: 0.95)
-    /// Secondary stop for gradients — a warmer violet.
-    static let accent2 = Color(red: 0.70, green: 0.34, blue: 0.96)
-    /// Tertiary — a hint of magenta for highlights.
-    static let accent3 = Color(red: 0.95, green: 0.42, blue: 0.78)
+    /// Primary brand accent — a vivid emerald green.
+    static let accent = Color(red: 0.18, green: 0.78, blue: 0.44)
+    /// Secondary stop for gradients — a deeper teal-green.
+    static let accent2 = Color(red: 0.07, green: 0.68, blue: 0.55)
+    /// Tertiary — a fresh lime for highlights.
+    static let accent3 = Color(red: 0.55, green: 0.85, blue: 0.30)
 
     static let brandGradient = LinearGradient(
         colors: [accent, accent2, accent3],

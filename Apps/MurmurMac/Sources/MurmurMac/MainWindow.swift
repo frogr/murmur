@@ -393,7 +393,7 @@ struct StatsView: View {
                     StatCard(title: "Words dictated", value: "\(stats.wordsDictated)", icon: "text.word.spacing", tint: .blue)
                     StatCard(title: "Avg words / dictation", value: "\(stats.avgWords)", icon: "chart.bar", tint: .teal)
                     StatCard(title: "Dictations this week", value: "\(stats.thisWeek)", icon: "calendar", tint: .green)
-                    StatCard(title: "Clips captured", value: "\(stats.clips)", icon: "doc.on.clipboard", tint: .indigo)
+                    StatCard(title: "Clips captured", value: "\(stats.clips)", icon: "doc.on.clipboard", tint: .mint)
                     StatCard(title: "Pinned", value: "\(stats.pinned)", icon: "pin.fill", tint: .orange)
                 }
             }

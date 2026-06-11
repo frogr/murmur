@@ -41,7 +41,7 @@ done
 # Diagonal brand gradient (oversized so rotation fully covers, then center
 # cropped), masked to a rounded squircle, with the waveform drawn on top.
 BIG=1500
-magick -size ${BIG}x${BIG} gradient:'#7E5BF2'-'#E45AC9' \
+magick -size ${BIG}x${BIG} gradient:'#2EC56F'-'#0E9E8C' \
     -rotate 25 -gravity center -extent ${SIZE}x${SIZE} \
     \( -size ${SIZE}x${SIZE} xc:none -draw "roundrectangle 0,0,$((SIZE-1)),$((SIZE-1)),$RADIUS,$RADIUS" \) \
     -compose DstIn -composite \
