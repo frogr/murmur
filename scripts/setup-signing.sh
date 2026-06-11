@@ -54,11 +54,26 @@ openssl pkcs12 -export -inkey "$TMP/key.pem" -in "$TMP/cert.pem" \
 security import "$TMP/identity.p12" -k "$KEYCHAIN" -P murmur \
     -T /usr/bin/codesign -T /usr/bin/security >/dev/null
 
-# Trust the cert for code signing so codesign accepts it without warnings.
-security add-trusted-cert -d -r trustAsRoot \
-    -p codeSign -k "$KEYCHAIN" "$TMP/cert.pem" >/dev/null 2>&1 || true
+# Trust the cert for code signing so codesign accepts it. Use the USER trust
+# domain (no -d): the admin domain (-d) needs an admin authorization that
+# fails silently in a script, leaving the identity untrusted
+# (CSSMERR_TP_NOT_TRUSTED) so codesign can't use it. User-domain trust for the
+# codeSign policy is enough and needs no admin.
+if ! security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN" \
+        "$TMP/cert.pem" >/dev/null 2>&1; then
+    echo "warning: could not mark the cert trusted for code signing." >&2
+    echo "         If 'make build' reports 'no identity found', run:" >&2
+    echo "         security add-trusted-cert -r trustRoot -p codeSign \\" >&2
+    echo "             -k \"$KEYCHAIN\" <cert.pem>" >&2
+fi
 
-echo "'$IDENTITY' added to your login keychain."
+# Verify the identity is now valid for codesigning.
+if security find-identity -v -p codesigning "$KEYCHAIN" 2>/dev/null \
+        | grep -q "$IDENTITY"; then
+    echo "'$IDENTITY' added to your login keychain and trusted for codesigning."
+else
+    echo "'$IDENTITY' added, but not yet valid for codesigning — see warning above." >&2
+fi
 
 # Authorize codesign to use the new key without a GUI prompt on every build.
 # This needs your login keychain password (the one you log in to the Mac
