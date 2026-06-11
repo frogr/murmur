@@ -20,6 +20,16 @@ public enum ScreenRecordingPermission {
         CGRequestScreenCaptureAccess()
     }
 
+    /// Registers the app in the Screen Recording list AND prompts. An app only
+    /// appears in that list once it actually exercises ScreenCaptureKit —
+    /// `CGRequestScreenCaptureAccess()` alone often isn't enough — so we both
+    /// request and query `SCShareableContent`, which forces TCC registration
+    /// and the prompt. Safe to call repeatedly.
+    public static func registerAndRequest() async {
+        _ = CGRequestScreenCaptureAccess()
+        _ = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+    }
+
     public static func openSystemSettings() {
         if let url = URL(string:
             "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {

@@ -126,15 +126,21 @@ struct GeneralSettingsView: View {
                 Toggle("Cancel speaker audio (echo)", isOn: $cancelBleed)
                     .onChange(of: cancelBleed) { _, newValue in
                         SettingsStore.shared.set(.cancelSpeakerBleed, to: newValue)
-                        if newValue { ScreenRecordingPermission.request() }
+                        if newValue {
+                            Task { await ScreenRecordingPermission.registerAndRequest() }
+                        }
                     }
                 Text("Stops music, calls, or video playing on your speakers from bleeding into dictation — it's read only as a cancellation reference (never stored) and subtracted after you release. Doesn't lower the volume of anything. Needs Screen Recording permission.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if cancelBleed && !ScreenRecordingPermission.isGranted {
                     Button("Grant Screen Recording…") {
-                        ScreenRecordingPermission.request()
-                        ScreenRecordingPermission.openSystemSettings()
+                        Task {
+                            // Forces Murmur to appear in the Screen Recording
+                            // list and prompts, then opens the settings pane.
+                            await ScreenRecordingPermission.registerAndRequest()
+                            ScreenRecordingPermission.openSystemSettings()
+                        }
                     }
                 }
             }
