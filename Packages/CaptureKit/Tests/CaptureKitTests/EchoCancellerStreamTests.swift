@@ -81,6 +81,33 @@ struct EchoCancellerStreamTests {
         #expect(warmERLE > 10)
     }
 
+    @Test func echoCorrelationDiscriminatesEchoFromSpeech() {
+        let ref = Self.noise(Int(4 * Self.sr), seed: 31)
+        let range = Int(Self.sr)..<Int(3 * Self.sr)
+
+        // A quiet echo of the reference still correlates strongly…
+        let echoMic = Self.echo(of: ref, delay: 800, gain: 0.3)
+        let echoCorr = EchoCanceller.echoCorrelation(
+            mic: echoMic, reference: ref, range: range, delay: 800
+        )
+        #expect(echoCorr > 0.5)
+
+        // …while independent (genuine) speech doesn't.
+        let speech = Self.noise(Int(4 * Self.sr), seed: 99, amplitude: 0.2)
+        let speechCorr = EchoCanceller.echoCorrelation(
+            mic: speech, reference: ref, range: range, delay: 800
+        )
+        #expect(speechCorr < 0.2)
+
+        // Loud near-field voice with some echo underneath stays genuine.
+        let voice = Self.noise(Int(4 * Self.sr), seed: 7, amplitude: 0.5)
+        let doubleTalk = zip(voice, Self.echo(of: ref, delay: 800, gain: 0.15)).map(+)
+        let dtCorr = EchoCanceller.echoCorrelation(
+            mic: doubleTalk, reference: ref, range: range, delay: 800
+        )
+        #expect(dtCorr < 0.45)
+    }
+
     @Test func silentReferencePassesMicThrough() {
         let mic = Self.noise(Int(Self.sr), seed: 5, amplitude: 0.2)
         let stream = EchoCancellerStream()

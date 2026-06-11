@@ -199,6 +199,44 @@ public enum EchoCanceller {
         return out
     }
 
+    /// Normalized correlation between `mic[range]` and the delay-aligned
+    /// reference, searching ±`searchRadius` around `delay`. High ⇒ that
+    /// stretch of the mic is the speakers' audio (echo), no matter how the
+    /// ASR transcribed it — the discriminator that text comparison can't be
+    /// (a degraded echo gets *misheard*, not repeated verbatim).
+    public static func echoCorrelation(
+        mic: [Float], reference: [Float], range: Range<Int>,
+        delay: Int, searchRadius: Int = 320
+    ) -> Float {
+        let lo = max(0, range.lowerBound), hi = min(mic.count, range.upperBound)
+        let length = hi - lo
+        guard length > 256 else { return 0 }
+        let micEnergy = mic[lo..<hi].reduce(0) { $0 + $1 * $1 }
+        guard micEnergy > 0 else { return 0 }
+
+        var best: Float = 0
+        mic.withUnsafeBufferPointer { micPtr in
+            reference.withUnsafeBufferPointer { refPtr in
+                for lag in (delay - searchRadius)...(delay + searchRadius) {
+                    let refStart = lo - lag
+                    guard refStart >= 0, refStart + length <= reference.count else { continue }
+                    var dot: Float = 0
+                    vDSP_dotpr(
+                        micPtr.baseAddress! + lo, 1,
+                        refPtr.baseAddress! + refStart, 1,
+                        &dot, vDSP_Length(length)
+                    )
+                    var refEnergy: Float = 0
+                    vDSP_svesq(refPtr.baseAddress! + refStart, 1, &refEnergy, vDSP_Length(length))
+                    guard refEnergy > 0 else { continue }
+                    let normalized = abs(dot) / (sqrtf(micEnergy) * sqrtf(refEnergy))
+                    if normalized > best { best = normalized }
+                }
+            }
+        }
+        return best
+    }
+
     // MARK: - Helpers
 
     static func rms(_ x: [Float]) -> Float {
@@ -240,7 +278,14 @@ public final class EchoCancellerStream: @unchecked Sendable {
     /// Tail of previous chunks' reference — covers `maxDelay + taps` so the
     /// start of the next chunk has something to cancel against.
     private var history: [Float] = []
+    /// Consecutive reference-active chunks where cancellation removed almost
+    /// nothing — a sign the delay lock is wrong, not just double-talk.
+    private var weakChunks = 0
     private let parameters: EchoCanceller.Parameters
+
+    /// The locked chunk-relative delay, exposed so callers can align other
+    /// echo measurements (per-segment correlation) to the same reference.
+    public var lockedDelay: Int? { baseDelay }
 
     public init(parameters: EchoCanceller.Parameters = .init()) {
         self.parameters = parameters
@@ -281,9 +326,31 @@ public final class EchoCancellerStream: @unchecked Sendable {
             baseDelay = found + h
         }
         guard let baseDelay else { return mic }
-        return EchoCanceller.nlms(
+        let out = EchoCanceller.nlms(
             mic: mic, reference: combined, delay: baseDelay - h,
             parameters: parameters, weights: &weights
         )
+        // Watchdog: if a loud reference keeps producing near-zero
+        // cancellation, the delay lock is probably wrong (a bad first
+        // estimate during music/double-talk) — drop it and re-estimate on
+        // the next long chunk. Double-talk alone can look like this for one
+        // chunk, hence the two-strike rule.
+        if EchoCanceller.rms(reference) >= parameters.referenceSilenceRMS * 3 {
+            let pre = EchoCanceller.energy(mic)
+            let post = EchoCanceller.energy(out)
+            if pre > 0, post > pre * 0.95 {
+                weakChunks += 1
+                if weakChunks >= 2 {
+                    // The lock produced nothing, so the weights learned under
+                    // it are useless too — restart clean.
+                    self.baseDelay = nil
+                    weights = [Float](repeating: 0, count: parameters.filterTaps)
+                    weakChunks = 0
+                }
+            } else {
+                weakChunks = 0
+            }
+        }
+        return out
     }
 }

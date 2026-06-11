@@ -198,6 +198,10 @@ final class MeetingRecorder: ObservableObject {
         let chunkStart = micCursor
         micCursor += chunk.count
 
+        // Pre-EC mic and the aligned reference are kept for per-segment echo
+        // arbitration below.
+        let preEC = chunk
+        var reference: [Float] = []
         if systemActive, let stream = echoStream {
             // Bias the reference half a second early so the true delay is
             // always positive (the sample-count alignment has error in both
@@ -205,7 +209,7 @@ final class MeetingRecorder: ObservableObject {
             // started yet — the stream needs contiguous, 1:1-aligned slices.
             let bias = Int(sr * 0.5)
             let want = chunkStart - sysStartOffset - bias
-            var reference = [Float](repeating: 0, count: max(0, -want))
+            reference = [Float](repeating: 0, count: max(0, -want))
             reference += systemCapture.snapshotSamples(from: max(0, want))
             // Heavy DSP — keep it off the main actor so the UI never hitches.
             let mic = chunk
@@ -217,7 +221,9 @@ final class MeetingRecorder: ObservableObject {
         guard VoiceActivityGate.containsVoice(chunk, sampleRate: sr) else { return }
         let gated = VoiceActivityGate.gate(chunk, sampleRate: sr)
         await appendSegments(
-            of: gated, speaker: "Me", baseTime: TimeInterval(chunkStart) / sr
+            of: gated, speaker: "Me", baseTime: TimeInterval(chunkStart) / sr,
+            echoCheck: (preEC: preEC, reference: reference,
+                        delay: echoStream?.lockedDelay)
         )
     }
 
@@ -245,14 +251,42 @@ final class MeetingRecorder: ObservableObject {
         )
     }
 
+    /// A mic segment whose pre-EC audio correlates this strongly with the
+    /// delay-aligned system stream is the speakers' audio, not the user —
+    /// regardless of how the ASR (mis)heard it.
+    private static let echoCorrelationThreshold: Float = 0.45
+
     private func appendSegments(
-        of samples: [Float], speaker: String, baseTime: TimeInterval
+        of samples: [Float], speaker: String, baseTime: TimeInterval,
+        echoCheck: (preEC: [Float], reference: [Float], delay: Int?)? = nil
     ) async {
         do {
             let segments = try await transcriber.transcribeSegments(
                 samples: samples, sampleRate: Self.sampleRate
             )
             for segment in segments {
+                // Stock Whisper silence-hallucinations ("Thank you.") show up
+                // constantly on faint residual audio — drop them outright.
+                if TranscriptSanitizer.isLikelyHallucination(segment.text) { continue }
+                // Audio-level echo arbitration: text dedup can't catch echo
+                // that Whisper misheard, but the waveform still correlates.
+                if let check = echoCheck, let delay = check.delay,
+                   !check.reference.isEmpty {
+                    let sr = Self.sampleRate
+                    let range = Int(segment.start * sr)..<Int(segment.end * sr)
+                    let preEC = check.preEC
+                    let reference = check.reference
+                    let correlation = await Task.detached(priority: .userInitiated) {
+                        EchoCanceller.echoCorrelation(
+                            mic: preEC, reference: reference,
+                            range: range, delay: delay
+                        )
+                    }.value
+                    if correlation >= Self.echoCorrelationThreshold {
+                        log.info("dropped echo segment (corr \(correlation, format: .fixed(precision: 2), privacy: .public))")
+                        continue
+                    }
+                }
                 events.append(SpeakerTurn(
                     speaker: speaker,
                     start: baseTime + segment.start,

@@ -17,6 +17,25 @@ public enum TranscriptSanitizer {
         "clears throat", "coughing", "beep", "static"
     ]
 
+    /// Whisper's notorious silence hallucinations — phrases it invents on
+    /// faint or residual audio (trained-in from YouTube outros). Only ever
+    /// compared against a segment's *entire* text, so a real sentence that
+    /// contains these words is never touched.
+    static let hallucinationPhrases: Set<String> = [
+        "thank you", "thank you.", "thanks for watching",
+        "thanks for watching!", "thank you for watching",
+        "thank you for watching!", "you", "bye.", "bye bye."
+    ]
+
+    /// Whether an entire segment is one of Whisper's stock silence
+    /// hallucinations. Meeting mode drops such segments — on faint game/music
+    /// audio they appear constantly and outnumber any genuine use by far.
+    public static func isLikelyHallucination(_ text: String) -> Bool {
+        hallucinationPhrases.contains(
+            text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
+
     /// Removes non-speech markers and collapses the whitespace they leave behind.
     public static func clean(_ text: String) -> String {
         // Match a [...], (...), or *...* chunk and drop it only if its inner
