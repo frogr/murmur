@@ -6,6 +6,14 @@ import MurmurCore
 import RefineKit
 import TranscribeKit
 
+extension SettingKey where Value == Bool {
+    /// Cancel speaker audio (music/calls/video) bleeding into dictation by
+    /// using what's playing as a reference and subtracting it offline after
+    /// release. Needs Screen Recording permission; the reference is used
+    /// transiently and never stored. Doesn't duck any audio.
+    static let cancelSpeakerBleed = SettingKey<Bool>("cancelSpeakerBleed", default: true)
+}
+
 extension SettingKey where Value == String {
     static let preferredInputDeviceUID = SettingKey<String>("preferredInputDeviceUID", default: "")
     /// Comma-separated bundle IDs of apps recently dictated into (most recent
@@ -31,6 +39,12 @@ final class DictationController {
     /// rolling re-transcribes or loses accuracy. Auto-provisioned in the
     /// background; previews simply don't appear until it's ready.
     private let previewTranscriber = WhisperKitTranscriber(variant: "openai_whisper-tiny.en")
+
+    /// Captures what's playing during dictation, used transiently as the echo-
+    /// cancellation reference and then discarded. Only runs when the user
+    /// enabled speaker-bleed cancellation and granted Screen Recording.
+    private let referenceCapture = SystemAudioCapture()
+    private var referenceActive = false
 
     private let foundationModels = FoundationModelsEngine()
     private let llama = LlamaEngine()
@@ -167,6 +181,7 @@ final class DictationController {
         }
         state = .recording
         hud.show()
+        startReferenceCaptureIfEnabled()
         // Warm models while the user is still speaking.
         Task.detached(priority: .userInitiated) { [transcriber] in
             try? await transcriber.prepare()
@@ -199,6 +214,44 @@ final class DictationController {
         }
     }
 
+    /// Starts the transient system-audio reference capture if the user enabled
+    /// bleed cancellation and granted Screen Recording. Best-effort: if it
+    /// can't start, dictation just proceeds on the raw mic.
+    private func startReferenceCaptureIfEnabled() {
+        referenceActive = false
+        guard SettingsStore.shared.get(.cancelSpeakerBleed),
+              ScreenRecordingPermission.isGranted else { return }
+        referenceActive = true
+        Task { [referenceCapture, log] in
+            do {
+                try await referenceCapture.start()
+            } catch {
+                log.error("reference capture failed to start: \(error, privacy: .public)")
+            }
+        }
+    }
+
+    /// Stops the reference capture and, if it captured audio, returns the mic
+    /// with the speaker echo cancelled. Falls back to the raw mic on any issue,
+    /// so this can never make a dictation worse.
+    private func echoCancelledSamples(
+        mic: [Float], sampleRate: Double
+    ) async -> [Float] {
+        guard referenceActive else { return mic }
+        referenceActive = false
+        let reference = await referenceCapture.stop()
+        guard reference.count > Int(sampleRate / 2) else { return mic }
+        var params = EchoCanceller.Parameters()
+        // Wider delay search: the SCK reference stream starts a little after the
+        // mic, so the bulk offset can be a few hundred ms.
+        params.maxDelaySeconds = 0.8
+        let cleaned = EchoCanceller.cancel(
+            mic: mic, reference: reference, sampleRate: sampleRate, parameters: params
+        )
+        log.info("echo cancellation applied (ref \(reference.count, privacy: .public) samples)")
+        return cleaned
+    }
+
     private func endDictation() {
         guard state == .recording else { return }
         // Stop streaming first so its in-flight transcribe doesn't delay the
@@ -219,9 +272,16 @@ final class DictationController {
         let dictionary = DictionaryRefiner(entries: dictionaryStore.load())
         let mode = SettingsStore.shared.get(.modePolicy).mode(for: targetBundleID)
 
+        // Cancel any speaker bleed using the system-audio reference before
+        // transcribing (no-op / raw mic if the feature is off or there's
+        // nothing to cancel).
+        let samples = await echoCancelledSamples(
+            mic: recording.samples, sampleRate: recording.sampleRate
+        )
+
         do {
             let result = try await transcriber.transcribe(
-                samples: recording.samples, sampleRate: recording.sampleRate
+                samples: samples, sampleRate: recording.sampleRate
             )
             let fast = await RefinerChain([RuleRefiner(), dictionary]).refine(result.text)
             guard !fast.isEmpty else {

@@ -66,6 +66,7 @@ struct GeneralSettingsView: View {
     @State private var selectedUID: String = SettingsStore.shared.get(.preferredInputDeviceUID)
     @State private var defaultMode: FormattingMode = SettingsStore.shared.get(.modePolicy).defaultMode
     @State private var showFloatingMic: Bool = SettingsStore.shared.get(.showFloatingMic)
+    @State private var cancelBleed: Bool = SettingsStore.shared.get(.cancelSpeakerBleed)
 
     var body: some View {
         Form {
@@ -113,6 +114,20 @@ struct GeneralSettingsView: View {
                 }
                 .onChange(of: selectedUID) { _, newValue in
                     SettingsStore.shared.set(.preferredInputDeviceUID, to: newValue)
+                }
+                Toggle("Cancel speaker audio (echo)", isOn: $cancelBleed)
+                    .onChange(of: cancelBleed) { _, newValue in
+                        SettingsStore.shared.set(.cancelSpeakerBleed, to: newValue)
+                        if newValue { ScreenRecordingPermission.request() }
+                    }
+                Text("Stops music, calls, or video playing on your speakers from bleeding into dictation — it's read only as a cancellation reference (never stored) and subtracted after you release. Doesn't lower the volume of anything. Needs Screen Recording permission.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if cancelBleed && !ScreenRecordingPermission.isGranted {
+                    Button("Grant Screen Recording…") {
+                        ScreenRecordingPermission.request()
+                        ScreenRecordingPermission.openSystemSettings()
+                    }
                 }
             }
             ModelsSettingsSection(model: models)
