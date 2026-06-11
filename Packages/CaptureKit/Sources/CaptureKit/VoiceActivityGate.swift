@@ -77,6 +77,30 @@ public enum VoiceActivityGate {
         return out
     }
 
+    /// A frame-aligned index at the quietest stretch within the trailing
+    /// `searchSeconds` of `samples` — a natural pause to split a long buffer
+    /// at, so incremental transcription never cuts mid-word. Returns
+    /// `samples.count` when the buffer is too short to search.
+    public static func quietestCut(
+        in samples: [Float], sampleRate: Double, searchSeconds: Double = 3.0,
+        parameters p: Parameters = Parameters()
+    ) -> Int {
+        let frameLen = max(1, Int(p.frameMS * sampleRate / 1000))
+        let frameCount = samples.count / frameLen
+        let searchFrames = min(frameCount, max(2, Int(searchSeconds * 1000 / p.frameMS)))
+        guard frameCount >= 4 else { return samples.count }
+        var bestFrame = frameCount - 1
+        var bestRMS = Float.greatestFiniteMagnitude
+        samples.withUnsafeBufferPointer { buf in
+            for f in (frameCount - searchFrames)..<frameCount {
+                var r: Float = 0
+                vDSP_rmsqv(buf.baseAddress! + f * frameLen, 1, &r, vDSP_Length(frameLen))
+                if r < bestRMS { bestRMS = r; bestFrame = f }
+            }
+        }
+        return bestFrame * frameLen
+    }
+
     /// Whether `samples` contains a clearly loud (near-field) voice — used to
     /// decide if a live-preview chunk is worth transcribing, so quiet-only
     /// background never appears in the preview.

@@ -89,11 +89,21 @@ public final class AudioCapture: @unchecked Sendable {
         return recording
     }
 
-    /// A thread-safe snapshot of every sample captured so far, without
-    /// stopping. Lets long-form recorders (meeting mode) transcribe
-    /// incrementally while recording continues.
-    public func snapshotSamples() -> [Float] {
-        queue.sync { samples }
+    /// A thread-safe snapshot of samples captured so far (optionally only from
+    /// `start` onward), without stopping. Lets long-form recorders transcribe
+    /// incrementally while recording continues without copying the whole
+    /// buffer every pass.
+    public func snapshotSamples(from start: Int = 0) -> [Float] {
+        queue.sync {
+            start <= 0 ? samples : (start < samples.count ? Array(samples[start...]) : [])
+        }
+    }
+
+    /// A thread-safe copy of just the most recent `count` samples — cheap
+    /// enough to poll frequently (voice-activity watching) no matter how long
+    /// the recording has been running.
+    public func snapshotSuffix(_ count: Int) -> [Float] {
+        queue.sync { Array(samples.suffix(count)) }
     }
 
     private func process(buffer: AVAudioPCMBuffer, target: AVAudioFormat) {

@@ -59,4 +59,21 @@ struct VoiceActivityGateTests {
         let silence = [Float](repeating: 0, count: Int(0.5 * Self.sr))
         #expect(!VoiceActivityGate.containsVoice(silence, sampleRate: Self.sr))
     }
+
+    @Test func quietestCutLandsInThePause() {
+        // 10s voice, 0.5s near-silence, 1.5s voice — the cut should land inside
+        // the pause (which sits in the trailing 3s search window).
+        let v1 = Self.loudVoice(Int(10.0 * Self.sr))
+        let gap = Self.quietNoise(Int(0.5 * Self.sr)).map { $0 * 0.1 }
+        let v2 = Self.loudVoice(Int(1.5 * Self.sr))
+        let samples = v1 + gap + v2
+        let cut = VoiceActivityGate.quietestCut(in: samples, sampleRate: Self.sr)
+        #expect(cut >= v1.count)
+        #expect(cut < v1.count + gap.count)
+    }
+
+    @Test func quietestCutTooShortReturnsCount() {
+        let samples = Self.loudVoice(Int(0.05 * Self.sr))
+        #expect(VoiceActivityGate.quietestCut(in: samples, sampleRate: Self.sr) == samples.count)
+    }
 }

@@ -106,9 +106,12 @@ public final class SystemAudioCapture: NSObject, SCStreamOutput, @unchecked Send
         return result
     }
 
-    /// Thread-safe snapshot of captured samples so far (for live transcription).
-    public func snapshotSamples() -> [Float] {
-        queue.sync { samples }
+    /// Thread-safe snapshot of captured samples so far (optionally only from
+    /// `start` onward), for live transcription.
+    public func snapshotSamples(from start: Int = 0) -> [Float] {
+        queue.sync {
+            start <= 0 ? samples : (start < samples.count ? Array(samples[start...]) : [])
+        }
     }
 
     // MARK: - SCStreamOutput

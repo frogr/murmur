@@ -335,7 +335,7 @@ final class HUDController {
         case .idle: width = 190
         // Widen while streaming live text so a useful tail is visible; the
         // recording row also carries the Stop / Cancel controls.
-        case .listening, .transcribing: width = model.partial.isEmpty ? 360 : 470
+        case .listening, .transcribing: width = model.partial.isEmpty ? 380 : 470
         }
         let height: CGFloat = model.phase == .idle ? 54 : max(54, fitting.height)
         guard let screen = NSScreen.main else {
@@ -347,8 +347,24 @@ final class HUDController {
         // Clamp the top-center anchor so the panel stays fully on screen.
         let cx = min(max(a.x, frame.minX + width / 2), frame.maxX - width / 2)
         let topY = min(max(a.y, frame.minY + height), frame.maxY)
-        panel.setContentSize(NSSize(width: width, height: height))
-        panel.setFrameOrigin(NSPoint(x: cx - width / 2, y: topY - height))
+        let target = NSRect(x: cx - width / 2, y: topY - height, width: width, height: height)
+        guard target != panel.frame else { return }
+        // Grow/shrink smoothly while live (the moment the streaming text
+        // appears used to be a hard jump). Snap for phase entrances and drags.
+        let live = model.phase == .listening || model.phase == .transcribing
+        let delta = max(
+            abs(target.width - panel.frame.width), abs(target.height - panel.frame.height)
+        )
+        if live, panel.isVisible, !isDragging, delta > 3 {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                ctx.allowsImplicitAnimation = true
+                panel.animator().setFrame(target, display: true)
+            }
+        } else {
+            panel.setFrame(target, display: true)
+        }
     }
 
     // MARK: - Timers
@@ -417,12 +433,13 @@ struct NotchView: View {
     }
 
     private var listening: some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 8) {
             // The recording indicator stays put; the live transcript appears
             // underneath it (it doesn't replace the waveform).
             HStack(spacing: 11) {
                 RecordingDot()
                 WaveformView(levels: model.levels, gradient: true)
+                    .frame(maxWidth: .infinity)
                 Text(timeString(model.elapsed))
                     .font(.system(.callout, design: .rounded).monospacedDigit().weight(.semibold))
                     .foregroundStyle(MurmurTheme.accent)
@@ -431,35 +448,18 @@ struct NotchView: View {
             }
             if !model.partial.isEmpty {
                 PreviewLine(text: model.partial)
-                    .frame(maxWidth: 430)
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, model.partial.isEmpty ? 0 : 11)
+        .padding(.horizontal, 18)
+        .padding(.vertical, model.partial.isEmpty ? 0 : 12)
         .frame(minHeight: 54)
-        .background(activeListeningBackground)
-        .animation(.easeInOut(duration: 0.18), value: model.partial)
-    }
-
-    /// A pill while only the waveform shows; a rounded card once the live
-    /// transcript line appears beneath it.
-    @ViewBuilder private var activeListeningBackground: some View {
-        if model.partial.isEmpty {
-            activeBackground
-        } else {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(MurmurTheme.accent.opacity(0.22), lineWidth: 0.75)
-                )
-                .shadow(color: MurmurTheme.accent.opacity(0.16), radius: 16, y: 5)
-        }
+        .background(activeSurface)
+        .animation(.easeInOut(duration: 0.18), value: model.partial.isEmpty)
     }
 
     private var transcribing: some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: "waveform")
                     .symbolEffect(.variableColor.iterative, options: .repeating)
@@ -472,25 +472,27 @@ struct NotchView: View {
             // Keep the last preview visible so it never looks frozen.
             if !model.partial.isEmpty {
                 PreviewLine(text: model.partial)
-                    .frame(maxWidth: 430)
                     .opacity(0.6)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, model.partial.isEmpty ? 0 : 11)
+        .padding(.horizontal, 18)
+        .padding(.vertical, model.partial.isEmpty ? 0 : 12)
         .frame(minHeight: 54)
-        .background(activeListeningBackground)
+        .background(activeSurface)
     }
 
-    /// Shared branded capsule surface for the active (recording/transcribing)
-    /// states: frosted fill, a soft hairline, and a gentle brand glow.
-    private var activeBackground: some View {
-        Capsule()
+    /// Shared surface for the active (recording/transcribing) states: frosted
+    /// fill, soft hairline, gentle brand glow. One shape for both the one-row
+    /// pill and the two-row card — at single-row height the 27pt radius IS a
+    /// capsule, so growing taller morphs smoothly instead of switching shapes.
+    private var activeSurface: some View {
+        RoundedRectangle(cornerRadius: 27, style: .continuous)
             .fill(.ultraThinMaterial)
             .overlay(
-                Capsule().strokeBorder(.white.opacity(0.10), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 27, style: .continuous)
+                    .strokeBorder(.white.opacity(0.10), lineWidth: 0.75)
             )
-            .shadow(color: MurmurTheme.accent.opacity(0.16), radius: 14, y: 4)
+            .shadow(color: MurmurTheme.accent.opacity(0.16), radius: 15, y: 4)
     }
 
     private var result: some View {
@@ -585,11 +587,15 @@ struct WaveformView: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .center, spacing: 2.5) {
+            // Bars distribute evenly across whatever width the container
+            // gives, so the waveform fills the pill instead of floating as a
+            // fixed-width island.
+            HStack(alignment: .center, spacing: 0) {
                 ForEach(levels.indices, id: \.self) { index in
                     Capsule()
                         .fill(barStyle)
                         .frame(width: 3, height: height(index, t))
+                        .frame(maxWidth: .infinity)
                 }
             }
             .frame(height: 26)

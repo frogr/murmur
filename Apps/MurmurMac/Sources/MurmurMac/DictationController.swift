@@ -67,12 +67,25 @@ final class DictationController {
 
     private var targetBundleID: String?
 
-    /// Rolling live-transcription loop while recording (streaming preview).
-    private var streamingTask: Task<Void, Never>?
+    /// Rolling live-preview loop while recording (streaming preview).
+    private var previewTask: Task<Void, Never>?
     /// Don't re-transcribe until at least this much audio has accumulated.
     private static let streamingMinSeconds: Double = 0.6
-    /// Pause between rolling re-transcriptions of the growing buffer.
+    /// Pause between rolling re-transcriptions of the preview window.
     private static let streamingIntervalMS: UInt64 = 850
+    /// The preview re-transcribes at most this much trailing audio per pass;
+    /// older audio is frozen as committed preview text at a natural pause.
+    /// Keeps preview latency constant however long the recording runs.
+    private static let previewWindowSeconds: Double = 12
+    private var committedPreview = ""
+    private var previewCursor = 0
+
+    /// Fast watcher for voice activity + hands-free auto-stop. Deliberately a
+    /// separate loop from the preview: a preview transcribe takes seconds on
+    /// long recordings, and sharing a loop made the auto-stop check read a
+    /// stale `lastVoiceAt` and end hands-free dictation mid-sentence at ~30s.
+    private var monitorTask: Task<Void, Never>?
+    private static let monitorIntervalMS: UInt64 = 250
 
     /// Hands-free (toggle) recording auto-stops after a pause; push-to-talk
     /// stops on key release and ignores these.
@@ -209,47 +222,87 @@ final class DictationController {
             try? await transcriber.prepare()
         }
         prewarmLLMIfNeeded()
-        startStreaming()
+        startPreview()
+        startMonitor()
     }
 
-    /// Live preview: while recording, periodically transcribe the audio captured
-    /// so far and show it in the notch. Sequential (awaits each transcribe) so
-    /// slow runs never pile up. Display-only — the authoritative transcript is
-    /// the final transcribe on release.
-    private func startStreaming() {
-        streamingTask?.cancel()
-        streamingTask = Task { [weak self] in
+    /// Live preview: while recording, periodically transcribe the trailing
+    /// window and show committed + live text in the notch. Sequential (awaits
+    /// each transcribe) so slow runs never pile up. Display-only — the
+    /// authoritative transcript is the final transcribe on release.
+    private func startPreview() {
+        committedPreview = ""
+        previewCursor = 0
+        previewTask?.cancel()
+        previewTask = Task { [weak self] in
             guard let self else { return }
+            let sr = AudioCapture.targetSampleRate
             while !Task.isCancelled, self.state == .recording {
-                let samples = self.capture.snapshotSamples()
-                let sr = AudioCapture.targetSampleRate
-                if samples.count >= Int(sr * Self.streamingMinSeconds) {
-                    // Voice in the most recent window tracks "still talking" for
-                    // hands-free auto-stop (the whole buffer always contains the
-                    // earlier voice, so it can't be used for silence detection).
-                    let recent = Array(samples.suffix(Int(sr * 1.2)))
-                    if VoiceActivityGate.containsVoice(recent, sampleRate: sr) {
-                        self.lastVoiceAt = Date()
+                var window = self.capture.snapshotSamples(from: self.previewCursor)
+                if window.count >= Int(sr * Self.streamingMinSeconds) {
+                    // Window grown past the budget: freeze everything up to a
+                    // natural pause as committed text, so every pass transcribes
+                    // a bounded slice (constant latency at any recording length).
+                    if window.count >= Int(sr * Self.previewWindowSeconds) {
+                        let cut = VoiceActivityGate.quietestCut(in: window, sampleRate: sr)
+                        let head = Array(window[..<cut])
+                        if VoiceActivityGate.containsVoice(head, sampleRate: sr) {
+                            let gated = VoiceActivityGate.gate(head, sampleRate: sr)
+                            if let result = try? await self.previewTranscriber.transcribe(
+                                samples: gated, sampleRate: sr
+                            ), !result.text.isEmpty {
+                                self.committedPreview = Self.joinPreview(
+                                    self.committedPreview, result.text
+                                )
+                            }
+                        }
+                        self.previewCursor += cut
+                        window = Array(window[cut...])
                     }
-                    // Preview: gate out quiet background and transcribe the whole
-                    // buffer if it has any voice. Preview pipeline (tiny model)
-                    // is decoupled from the final.
-                    if VoiceActivityGate.containsVoice(samples, sampleRate: sr) {
-                        let gated = VoiceActivityGate.gate(samples, sampleRate: sr)
+                    if VoiceActivityGate.containsVoice(window, sampleRate: sr) {
+                        let gated = VoiceActivityGate.gate(window, sampleRate: sr)
                         let result = try? await self.previewTranscriber.transcribe(
                             samples: gated, sampleRate: sr
                         )
                         if let result, self.state == .recording {
-                            self.hud.showPartial(result.text)
+                            self.hud.showPartial(
+                                Self.joinPreview(self.committedPreview, result.text)
+                            )
                         }
-                    }
-                    // Hands-free: finish automatically after a pause.
-                    if self.isHandsFree, self.shouldAutoStop() {
-                        self.endDictation()
-                        break
+                    } else if !self.committedPreview.isEmpty, self.state == .recording {
+                        self.hud.showPartial(self.committedPreview)
                     }
                 }
                 try? await Task.sleep(nanoseconds: Self.streamingIntervalMS * 1_000_000)
+            }
+        }
+    }
+
+    private static func joinPreview(_ committed: String, _ tail: String) -> String {
+        let t = tail.trimmingCharacters(in: .whitespacesAndNewlines)
+        if committed.isEmpty { return t }
+        if t.isEmpty { return committed }
+        return committed + " " + t
+    }
+
+    /// Watches the most recent audio for voice on a fast cadence and finishes
+    /// hands-free dictation after a pause. Cheap (no transcription), so the
+    /// silence measurement stays accurate however long the recording gets.
+    private func startMonitor() {
+        monitorTask?.cancel()
+        monitorTask = Task { [weak self] in
+            guard let self else { return }
+            let sr = AudioCapture.targetSampleRate
+            while !Task.isCancelled, self.state == .recording {
+                let recent = self.capture.snapshotSuffix(Int(sr * 1.2))
+                if VoiceActivityGate.containsVoice(recent, sampleRate: sr) {
+                    self.lastVoiceAt = Date()
+                }
+                if self.isHandsFree, self.shouldAutoStop() {
+                    self.endDictation()
+                    break
+                }
+                try? await Task.sleep(nanoseconds: Self.monitorIntervalMS * 1_000_000)
             }
         }
     }
@@ -309,8 +362,7 @@ final class DictationController {
     /// Discards the in-progress recording without inserting (notch Cancel).
     func cancelDictation() {
         guard state == .recording else { return }
-        streamingTask?.cancel()
-        streamingTask = nil
+        stopRecordingTasks()
         _ = capture.stop()
         if referenceActive {
             referenceActive = false
@@ -320,12 +372,18 @@ final class DictationController {
         hud.hide()
     }
 
+    private func stopRecordingTasks() {
+        previewTask?.cancel()
+        previewTask = nil
+        monitorTask?.cancel()
+        monitorTask = nil
+    }
+
     private func endDictation() {
         guard state == .recording else { return }
         // Stop streaming first so its in-flight transcribe doesn't delay the
         // authoritative one (and no stale partial overwrites the result).
-        streamingTask?.cancel()
-        streamingTask = nil
+        stopRecordingTasks()
         let recording = capture.stop()
         state = .transcribing
         hud.showTranscribing()
