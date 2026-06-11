@@ -16,7 +16,8 @@ Last run: 2026-06-11, Apple Silicon, model `openai_whisper-small.en`.
 | Voice WER after echo cancellation | **0.0%** | cancellation never costs accuracy |
 | Meeting attribution: echo → "Me" leakage | **0/4 keywords** | waveform arbitration |
 | Meeting attribution: my words on "Me" | **5/5** | |
-| Meeting attribution: their words on "Them" | **4/4** | voiced-region decode |
+| Meeting attribution: their words on "Them" | **8/8** | voiced-region decode |
+| Remote-voice diarization (2 distinct voices) | **perfectly separated** (Them 1 / Them 2, disjoint) | DSP fingerprints, no extra model |
 | Decode speed, 5 s audio | **0.28 s** (0.06× RT) | |
 | Decode speed, 60 s audio | **1.97 s** (0.03× RT) | VAD-chunked, concurrent windows |
 | Unit + DSP tests | **189 passing** | incl. NLMS ERLE, drift tracking, VAD, overrides |
@@ -34,7 +35,7 @@ regression-gated — not vibes.
 | Works offline | Yes, fully | No |
 | Accounts | None | Required |
 | Price model | One-time purchase (planned) | Subscription |
-| Meetings | Recorded, speaker-attributed (Me/Them), summarized with [m:ss] citations, all local | Not a meetings product |
+| Meetings | Recorded, speaker-attributed (Me / Them 1 / Them 2…), summarized with [m:ss] citations, all local | Not a meetings product |
 | Clipboard manager | Built in (history, pins, paste panel) | No |
 | Voice commands | "scratch that", "send it", "new line/paragraph" | Comparable feature exists |
 | Per-app styles | Yes (raw/prose/bullets/email per bundle ID) | Comparable feature exists |
@@ -47,7 +48,8 @@ Honest gaps, tracked for closure:
 - Real-world meeting validation across many call apps/voices is ongoing
   (synthetic attribution is now perfect; live Discord tests improved each
   round and the last two structural bugs found by the bench are fixed).
-- "Them" is one label — per-voice diarization of multiple remote speakers
-  needs a speaker-embedding model (planned).
+- Diarization separates clearly distinct voices (validated with two TTS
+  voices); very similar voices intentionally collapse to one "Them" — a
+  speaker-embedding model can upgrade this behind the same interface.
 - Side-by-side human WER comparison against Wispr Flow on identical audio
   requires a Wispr account and manual transcription — not yet run.

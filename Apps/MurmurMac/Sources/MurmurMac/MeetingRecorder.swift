@@ -376,7 +376,9 @@ final class MeetingRecorder: ObservableObject {
         // fall back to the live events rather than saving an empty meeting.
         if finalEvents.isEmpty { finalEvents = events }
 
-        let turns = SpeakerTurn.interleave(SpeakerTurn.dropEchoDuplicates(finalEvents))
+        var cleaned = SpeakerTurn.dropEchoDuplicates(finalEvents)
+        cleaned = diarizeThem(cleaned, sys: sysFull)
+        let turns = SpeakerTurn.interleave(cleaned)
         liveTurns = turns
         let transcript = SpeakerTurn.renderTranscript(turns)
 
@@ -404,6 +406,50 @@ final class MeetingRecorder: ObservableObject {
         processingStep = nil
         onSaved?(meeting)
         log.info("meeting saved: \(meeting.wordCount, privacy: .public) words, \(turns.count, privacy: .public) turns")
+    }
+
+    /// Splits "Them" into "Them 1" / "Them 2"… when the remote voices are
+    /// clearly distinct — on-device voice fingerprints (MFCC statistics on
+    /// the clean system channel), conservatively clustered. When voices
+    /// aren't clearly separable everything stays a single "Them", so this
+    /// can never make a transcript worse. Turns too short to fingerprint
+    /// inherit the label of the nearest fingerprinted turn in time.
+    private func diarizeThem(_ events: [SpeakerTurn], sys sysFull: [Float]) -> [SpeakerTurn] {
+        let sr = Self.sampleRate
+        let sysBase = TimeInterval(sysStartOffset) / sr
+        let themIndices = events.indices.filter { events[$0].speaker == "Them" }
+        guard themIndices.count >= 2, !sysFull.isEmpty else { return events }
+
+        var printed: [(index: Int, fingerprint: VoiceFingerprint)] = []
+        for index in themIndices {
+            let lo = max(0, Int((events[index].start - sysBase) * sr))
+            let hi = min(sysFull.count, Int((events[index].end - sysBase) * sr))
+            guard hi > lo,
+                  let fingerprint = VoiceFingerprint.extract(
+                      from: Array(sysFull[lo..<hi]), sampleRate: sr
+                  )
+            else { continue }
+            printed.append((index, fingerprint))
+        }
+        guard printed.count >= 2 else { return events }
+        let labels = SpeakerClusterer.cluster(printed.map(\.fingerprint))
+        guard Set(labels).count >= 2 else { return events }
+
+        var out = events
+        for (entry, label) in zip(printed, labels) {
+            out[entry.index].speaker = "Them \(label + 1)"
+        }
+        // Short turns ride with their nearest labeled neighbor.
+        for index in themIndices where out[index].speaker == "Them" {
+            if let nearest = printed.min(by: {
+                abs(events[$0.index].start - events[index].start)
+                    < abs(events[$1.index].start - events[index].start)
+            }) {
+                out[index].speaker = out[nearest.index].speaker
+            }
+        }
+        log.info("diarized Them into \(Set(labels).count, privacy: .public) voices")
+        return out
     }
 
     /// Echo-cancels the complete mic against the complete system stream in
@@ -462,8 +508,9 @@ final class MeetingRecorder: ObservableObject {
     private func condense(_ block: String, engine: any LLMEngine) async -> String? {
         let system = """
         You condense one portion of a meeting transcript. Lines look like \
-        "[m:ss] Speaker: text" — "Me" is the user, "Them" is the other \
-        participants. Write 3–6 terse notes, one per line starting with "- ", \
+        "[m:ss] Speaker: text" — "Me" is the user; "Them", "Them 1", \
+        "Them 2"… are the other participants. Write 3–6 terse notes, one per \
+        line starting with "- ", \
         covering the topics, decisions, and tasks in this portion. Keep the \
         [m:ss] timestamp of the supporting line on each note. No preamble.
         """
@@ -475,7 +522,8 @@ final class MeetingRecorder: ObservableObject {
     ) async -> (summary: String, actionItems: [String])? {
         let system = """
         You write meeting notes. The input lines carry [m:ss] timestamps; \
-        "Me" is the user, "Them" is the other participants. Reply with a \
+        "Me" is the user; "Them", "Them 1", "Them 2"… are the other \
+        participants. Reply with a \
         concise summary (2–5 sentences) of what was discussed and decided, \
         citing the supporting moment inline like [12:34] after each claim. \
         Then, on a new line, write exactly "ACTION ITEMS:" followed by one \

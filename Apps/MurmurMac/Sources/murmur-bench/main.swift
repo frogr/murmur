@@ -161,27 +161,32 @@ if voiceWER > 0.34 { print("  ✗ voice not preserved through cancellation"); fa
 // Mirrors the meeting recorder's final pass: stream echo cancellation,
 // timestamped per-channel decode, waveform echo arbitration, dedup,
 // interleave — scored on whether words land on the right speaker.
-print("── Meeting attribution (Me vs Them) ──")
+print("── Meeting attribution (Me vs Them, two remote voices) ──")
 let meAText = "i think we should focus on the quarterly numbers first"
 let themTalkText = "the marketing campaign exceeded all of our expectations this month"
+let them2Text = "i agree and i can have the slides ready by thursday afternoon"
 let meBText = "great then let us finalize the budget on friday"
 let meKeywords = ["quarterly", "numbers", "finalize", "budget", "friday"]
 let themKeywords = ["marketing", "campaign", "exceeded", "expectations"]
+let them2Keywords = ["slides", "ready", "thursday", "afternoon"]
 
 let meA = try synthesize(meAText)
 let themVoice = try synthesize(themTalkText, voice: "Daniel")
+let them2Voice = try synthesize(them2Text, voice: "Flo (English (UK))")
 let meB = try synthesize(meBText)
 
 let sr = 16_000
 let gapSamples = [Float](repeating: 0, count: sr)
-// System channel: silent while I speak, then the remote voice.
-var sysChan = [Float](repeating: 0, count: meA.count + gapSamples.count) + themVoice
-// Mic channel: my voice, then the speakers' echo of the remote voice
+// The remote side: two different people on the call, back to back.
+let remote = themVoice + gapSamples + them2Voice
+// System channel: silent while I speak, then the remote voices.
+var sysChan = [Float](repeating: 0, count: meA.count + gapSamples.count) + remote
+// Mic channel: my voice, then the speakers' echo of the remote voices
 // (attenuated + delayed), then me again.
 var micChan = meA + gapSamples
 micChan += mix(
-    voice: [Float](repeating: 0, count: themVoice.count),
-    bleed: themVoice, gain: 0.5, delay: 900
+    voice: [Float](repeating: 0, count: remote.count),
+    bleed: remote, gain: 0.5, delay: 900
 )
 micChan += gapSamples + meB
 let total = max(micChan.count, sysChan.count)
@@ -237,21 +242,56 @@ if let delay = meetingStream.lockedDelay {
     meetingEvents += try await decodeTurns(gatedMic, speaker: "Me")
 }
 meetingEvents += try await decodeTurns(sysChan, speaker: "Them")
-let meetingTurns = SpeakerTurn.interleave(SpeakerTurn.dropEchoDuplicates(meetingEvents))
+
+// Diarize the remote channel by voice fingerprint (mirrors MeetingRecorder).
+var diarized = SpeakerTurn.dropEchoDuplicates(meetingEvents)
+let themIdx = diarized.indices.filter { diarized[$0].speaker == "Them" }
+var prints: [(index: Int, fp: VoiceFingerprint)] = []
+for i in themIdx {
+    let lo = max(0, Int(diarized[i].start * Double(sr)))
+    let hi = min(sysChan.count, Int(diarized[i].end * Double(sr)))
+    if hi > lo, let fp = VoiceFingerprint.extract(
+        from: Array(sysChan[lo..<hi]), sampleRate: Double(sr)
+    ) {
+        prints.append((i, fp))
+    }
+}
+if prints.count >= 2 {
+    let labels = SpeakerClusterer.cluster(prints.map(\.fp))
+    if Set(labels).count >= 2 {
+        for (entry, label) in zip(prints, labels) {
+            diarized[entry.index].speaker = "Them \(label + 1)"
+        }
+    }
+}
+let meetingTurns = SpeakerTurn.interleave(diarized)
 for line in SpeakerTurn.renderTranscript(meetingTurns).split(separator: "\n") {
     print("  \(line)")
 }
 let meSide = meetingTurns.filter { $0.speaker == "Me" }.map(\.text).joined(separator: " ")
-let themSide = meetingTurns.filter { $0.speaker == "Them" }.map(\.text).joined(separator: " ")
-let echoLeak = keywordHits(themKeywords, in: meSide)
+let themSide = meetingTurns.filter { $0.speaker.hasPrefix("Them") }.map(\.text).joined(separator: " ")
+let echoLeak = keywordHits(themKeywords + them2Keywords, in: meSide)
 let meHits = keywordHits(meKeywords, in: meSide)
-let themHits = keywordHits(themKeywords, in: themSide)
-print("  them→Me echo leakage : \(echoLeak)/\(themKeywords.count) (want 0)")
+let themHits = keywordHits(themKeywords + them2Keywords, in: themSide)
+print("  them→Me echo leakage : \(echoLeak)/\(themKeywords.count + them2Keywords.count) (want 0)")
 print("  my words on Me       : \(meHits)/\(meKeywords.count)")
-print("  their words on Them  : \(themHits)/\(themKeywords.count)")
+print("  their words on Them  : \(themHits)/\(themKeywords.count + them2Keywords.count)")
 if echoLeak > 0 { print("  ✗ remote speech attributed to Me"); failures += 1 }
 if meHits < meKeywords.count - 1 { print("  ✗ user speech lost from Me"); failures += 1 }
-if themHits < themKeywords.count - 1 { print("  ✗ remote speech lost from Them"); failures += 1 }
+if themHits < themKeywords.count + them2Keywords.count - 2 { print("  ✗ remote speech lost from Them"); failures += 1 }
+
+// Voice separation: the two remote voices must land on different labels.
+let speakersFor = { (keywords: [String]) -> Set<String> in
+    Set(meetingTurns.filter { keywordHits(keywords, in: $0.text) > 0 }.map(\.speaker))
+}
+let voice1Speakers = speakersFor(themKeywords)
+let voice2Speakers = speakersFor(them2Keywords)
+print("  voice 1 labeled      : \(voice1Speakers.sorted().joined(separator: ", "))")
+print("  voice 2 labeled      : \(voice2Speakers.sorted().joined(separator: ", "))")
+if voice1Speakers.isEmpty || voice2Speakers.isEmpty
+    || !voice1Speakers.isDisjoint(with: voice2Speakers) {
+    print("  ✗ remote voices not separated"); failures += 1
+}
 print()
 
 // 4. Latency ----------------------------------------------------------------

@@ -182,11 +182,20 @@ private struct LiveRecordingView: View {
     }
 }
 
-/// One speaker turn: timestamp, a speaker chip, and what they said.
+/// One speaker turn: timestamp, a speaker chip, and what they said. Each
+/// diarized remote voice gets its own stable tint.
 private struct TurnLine: View {
     let turn: SpeakerTurn
 
-    private var isMe: Bool { turn.speaker == "Me" }
+    private var chipTint: Color {
+        switch turn.speaker {
+        case "Me": MurmurTheme.accent
+        case "Them", "Them 1": .blue
+        case "Them 2": .orange
+        case "Them 3": .purple
+        default: .teal
+        }
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
@@ -198,13 +207,9 @@ private struct TurnLine: View {
                 .font(.caption2.weight(.bold))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
-                .background(
-                    Capsule().fill(
-                        isMe ? MurmurTheme.accent.opacity(0.14) : Color.primary.opacity(0.07)
-                    )
-                )
-                .foregroundStyle(isMe ? AnyShapeStyle(MurmurTheme.accent) : AnyShapeStyle(.secondary))
-                .frame(width: 52, alignment: .leading)
+                .background(Capsule().fill(chipTint.opacity(0.13)))
+                .foregroundStyle(chipTint)
+                .frame(width: 58, alignment: .leading)
             Text(turn.text)
                 .font(.system(.callout, design: .rounded))
                 .textSelection(.enabled)

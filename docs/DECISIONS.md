@@ -2,6 +2,19 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-11 — Remote-speaker diarization via DSP fingerprints, not a model
+
+Splitting "Them" into individual remote voices uses MFCC-statistics
+fingerprints (Accelerate FFT → mel filterbank → DCT, mean+spread over voiced
+frames) and conservative average-linkage clustering — no speaker-embedding
+model, no extra download, fully unit-testable with synthetic voices. The
+clustering threshold is deliberately strict: similar voices collapse into one
+"Them" (the safe failure) rather than one person splitting in two. A
+pyannote-style CoreML embedding model would separate similar voices better
+and can replace the fingerprint later behind the same SpeakerClusterer
+interface; the fingerprint ships the structural feature now at zero size
+cost, validated end-to-end in murmur-bench with two distinct TTS voices.
+
 ## 2026-06-11 — Meetings: live transcript is a preview; the saved one is a full re-pass
 
 The live meeting transcript decodes 10-second pause-aligned slices for
