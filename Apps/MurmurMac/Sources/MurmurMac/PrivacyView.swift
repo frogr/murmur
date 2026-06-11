@@ -115,8 +115,8 @@ struct PrivacyView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.background.secondary))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MurmurTheme.accent.opacity(0.14), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MurmurTheme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MurmurTheme.hairline, lineWidth: 1))
     }
 
     private var exception: some View {
@@ -130,7 +130,8 @@ struct PrivacyView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.background.secondary))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MurmurTheme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MurmurTheme.hairline, lineWidth: 1))
     }
 
     private var verify: some View {
@@ -162,6 +163,7 @@ struct PrivacyView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.background.secondary))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MurmurTheme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MurmurTheme.hairline, lineWidth: 1))
     }
 }

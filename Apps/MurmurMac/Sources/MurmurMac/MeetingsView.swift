@@ -55,6 +55,7 @@ struct MeetingsView: View {
                 ForEach(store.meetings) { meeting in
                     MeetingRow(meeting: meeting)
                         .tag(meeting.id)
+                        .listRowSeparatorTint(MurmurTheme.hairline)
                         .contextMenu {
                             Button(role: .destructive) { store.delete(meeting) } label: {
                                 Label("Delete", systemImage: "trash")
@@ -64,6 +65,7 @@ struct MeetingsView: View {
             }
             .frame(minWidth: 240, idealWidth: 280, maxWidth: 360)
             .listStyle(.inset)
+            .scrollContentBackground(.hidden)
 
             if let id = selection, let meeting = store.meetings.first(where: { $0.id == id }) {
                 MeetingDetailView(meeting: meeting, store: store)
@@ -180,20 +182,29 @@ private struct LiveRecordingView: View {
     }
 }
 
-/// One speaker turn: timestamp, who, and what they said.
+/// One speaker turn: timestamp, a speaker chip, and what they said.
 private struct TurnLine: View {
     let turn: SpeakerTurn
 
+    private var isMe: Bool { turn.speaker == "Me" }
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
             Text(SpeakerTurn.timestamp(turn.start))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.tertiary)
                 .frame(width: 44, alignment: .trailing)
             Text(turn.speaker)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(turn.speaker == "Me" ? AnyShapeStyle(MurmurTheme.accent) : AnyShapeStyle(.secondary))
-                .frame(width: 40, alignment: .leading)
+                .font(.caption2.weight(.bold))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule().fill(
+                        isMe ? MurmurTheme.accent.opacity(0.14) : Color.primary.opacity(0.07)
+                    )
+                )
+                .foregroundStyle(isMe ? AnyShapeStyle(MurmurTheme.accent) : AnyShapeStyle(.secondary))
+                .frame(width: 52, alignment: .leading)
             Text(turn.text)
                 .font(.system(.callout, design: .rounded))
                 .textSelection(.enabled)
@@ -236,83 +247,80 @@ private struct MeetingDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                TextField("Title", text: $title)
-                    .textFieldStyle(.plain)
-                    .font(.system(.title2, design: .rounded).weight(.bold))
-                    .onSubmit { saveTitle() }
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    TextField("Title", text: $title)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .onSubmit { saveTitle() }
+                    Spacer()
+                    Button {
+                        copyToClipboard(meeting)
+                    } label: {
+                        Label("Copy all", systemImage: "doc.on.doc")
+                            .font(.caption.weight(.semibold))
+                    }
+                    Button(role: .destructive) {
+                        store.delete(meeting)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .help("Delete meeting")
+                }
 
                 if let summary = meeting.summary, !summary.isEmpty {
-                    section(icon: "sparkles", title: "Summary", tint: MurmurTheme.accent) {
-                        Text(summary)
-                            .font(.system(.body, design: .rounded))
-                            .textSelection(.enabled)
+                    MurmurCard {
+                        VStack(alignment: .leading, spacing: 8) {
+                            StatLabel(text: "Summary")
+                            Text(summary)
+                                .font(.system(.body, design: .rounded))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                 }
 
                 if !meeting.actionItems.isEmpty {
-                    section(icon: "checklist", title: "Action items", tint: .green) {
-                        VStack(alignment: .leading, spacing: 6) {
+                    MurmurCard {
+                        VStack(alignment: .leading, spacing: 9) {
+                            StatLabel(text: "Action items")
                             ForEach(Array(meeting.actionItems.enumerated()), id: \.offset) { _, item in
-                                HStack(alignment: .top, spacing: 8) {
+                                HStack(alignment: .top, spacing: 9) {
                                     Image(systemName: "circle")
                                         .font(.caption2)
-                                        .foregroundStyle(.green)
+                                        .foregroundStyle(MurmurTheme.accent)
                                         .padding(.top, 4)
                                     Text(item).textSelection(.enabled)
                                 }
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
 
-                section(icon: "text.alignleft", title: "Transcript", tint: .secondary) {
-                    if let turns = meeting.turns, !turns.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
+                MurmurCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        StatLabel(text: "Transcript")
+                        if let turns = meeting.turns, !turns.isEmpty {
                             ForEach(Array(turns.enumerated()), id: \.offset) { _, turn in
                                 TurnLine(turn: turn)
                             }
+                        } else {
+                            Text(meeting.transcript.isEmpty ? "(no transcript)" : meeting.transcript)
+                                .font(.callout)
+                                .foregroundStyle(meeting.transcript.isEmpty ? .secondary : .primary)
+                                .textSelection(.enabled)
                         }
-                    } else {
-                        Text(meeting.transcript.isEmpty ? "(no transcript)" : meeting.transcript)
-                            .font(.callout)
-                            .foregroundStyle(meeting.transcript.isEmpty ? .secondary : .primary)
-                            .textSelection(.enabled)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-
-                HStack {
-                    Button {
-                        copyToClipboard(meeting)
-                    } label: {
-                        Label("Copy all", systemImage: "doc.on.doc")
-                    }
-                    Button(role: .destructive) {
-                        store.delete(meeting)
-                    } label: {
-                        Label("Delete", systemImage: "trash")
-                    }
-                }
-                .padding(.top, 4)
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear { title = meeting.title }
         .onChange(of: meeting.id) { _, _ in title = meeting.title }
-    }
-
-    @ViewBuilder
-    private func section<Content: View>(
-        icon: String, title: String, tint: Color, @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: icon)
-                .font(.headline)
-                .foregroundStyle(tint == .secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(tint))
-            content()
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
     }
 
     private func saveTitle() {

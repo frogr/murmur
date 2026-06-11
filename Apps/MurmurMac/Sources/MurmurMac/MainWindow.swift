@@ -317,6 +317,7 @@ struct HistoryView: View {
                             onPin: { model.togglePin(item) },
                             onDelete: { model.delete(item) }
                         )
+                        .listRowSeparatorTint(MurmurTheme.hairline)
                     }
                 }
                 .listStyle(.inset)

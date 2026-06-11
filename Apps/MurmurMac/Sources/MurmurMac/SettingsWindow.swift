@@ -56,6 +56,7 @@ struct SettingsRootView: View {
                 .tabItem { Label("Clipboard", systemImage: "doc.on.clipboard") }
         }
         .frame(width: 560, height: 600)
+        .background(MurmurBackground())
     }
 }
 
