@@ -324,6 +324,20 @@ public final class EchoCancellerStream: @unchecked Sendable {
                 mic: mic, reference: combined, lags: (-h)...(maxLag - h)
             ) else { return mic }
             baseDelay = found + h
+        } else if mic.count > 48_000, let locked = baseDelay {
+            // The mic and the system stream run on different hardware clocks,
+            // so the true delay drifts a few ms per minute. Left alone, the
+            // drift walks out of the filter's tail and cancellation quietly
+            // degrades over the meeting. Re-refine the lock around its
+            // current value every chunk; small shifts are absorbed by the
+            // filter re-adapting.
+            let radius = Int(0.05 * sampleRate)
+            if let refined = EchoCanceller.estimateDelay(
+                mic: mic, reference: combined,
+                lags: (locked - radius - h)...(locked + radius - h)
+            ) {
+                baseDelay = refined + h
+            }
         }
         guard let baseDelay else { return mic }
         let out = EchoCanceller.nlms(

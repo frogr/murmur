@@ -108,6 +108,36 @@ struct EchoCancellerStreamTests {
         #expect(dtCorr < 0.45)
     }
 
+    @Test func tracksClockDriftAcrossChunks() {
+        // The true delay shrinks chunk over chunk (clock drift between the
+        // mic and system streams) — and in the direction the filter's tail
+        // cannot represent. Without per-chunk lock refinement, cancellation
+        // collapses by the third chunk; with it, ERLE must stay strong.
+        let chunkLen = Int(4 * Self.sr)
+        let delays = [800, 600, 400]
+        var ref: [Float] = []
+        var mic: [Float] = []
+        for (c, delay) in delays.enumerated() {
+            let r = Self.noise(chunkLen, seed: UInt64(40 + c))
+            ref += r
+            mic += Self.echo(of: r, delay: delay)
+        }
+
+        var params = EchoCanceller.Parameters()
+        params.maxDelaySeconds = 0.2
+        let stream = EchoCancellerStream(parameters: params)
+        var lastERLE: Float = 0
+        for c in 0..<3 {
+            let lo = c * chunkLen, hi = lo + chunkLen
+            let cleaned = stream.process(
+                mic: Array(mic[lo..<hi]), reference: Array(ref[lo..<hi]),
+                sampleRate: Self.sr
+            )
+            lastERLE = Self.erle(mic: Array(mic[lo..<hi]), cleaned: cleaned)
+        }
+        #expect(lastERLE > 8)
+    }
+
     @Test func silentReferencePassesMicThrough() {
         let mic = Self.noise(Int(Self.sr), seed: 5, amplitude: 0.2)
         let stream = EchoCancellerStream()
