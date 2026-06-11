@@ -48,6 +48,9 @@ final class DictationController {
     /// enabled speaker-bleed cancellation and granted Screen Recording.
     private let referenceCapture = SystemAudioCapture()
     private var referenceActive = false
+    /// The in-flight reference start, so stop paths can await it instead of
+    /// racing start/stop on the same SCStream (true = started OK).
+    private var referenceStartTask: Task<Bool, Never>?
 
     private let foundationModels = FoundationModelsEngine()
     private let llama = LlamaEngine()
@@ -321,11 +324,13 @@ final class DictationController {
         guard SettingsStore.shared.get(.cancelSpeakerBleed),
               ScreenRecordingPermission.isGranted else { return }
         referenceActive = true
-        Task { [referenceCapture, log] in
+        referenceStartTask = Task { [referenceCapture, log] in
             do {
                 try await referenceCapture.start()
+                return true
             } catch {
                 log.error("reference capture failed to start: \(error, privacy: .public)")
+                return false
             }
         }
     }
@@ -338,6 +343,10 @@ final class DictationController {
     ) async -> [Float] {
         guard referenceActive else { return mic }
         referenceActive = false
+        // Never stop a stream whose start is still in flight (or failed).
+        let started = await referenceStartTask?.value ?? false
+        referenceStartTask = nil
+        guard started else { return mic }
         let reference = await referenceCapture.stop()
         guard reference.count > Int(sampleRate / 2) else { return mic }
         var params = EchoCanceller.Parameters()
@@ -375,7 +384,13 @@ final class DictationController {
         _ = capture.stop()
         if referenceActive {
             referenceActive = false
-            Task { [referenceCapture] in _ = await referenceCapture.stop() }
+            let startTask = referenceStartTask
+            referenceStartTask = nil
+            Task { [referenceCapture] in
+                if await startTask?.value == true {
+                    _ = await referenceCapture.stop()
+                }
+            }
         }
         state = .idle
         hud.hide()

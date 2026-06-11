@@ -2,6 +2,21 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-11 — Meetings: live transcript is a preview; the saved one is a full re-pass
+
+The live meeting transcript decodes 10-second pause-aligned slices for
+immediacy. That's the right latency tradeoff while recording, but the wrong
+quality ceiling for the artifact you keep: slice-local context, per-slice
+echo-canceller state, and boundary fuzz. On stop the recorder now rebuilds
+the transcript from scratch: the complete mic channel echo-cancelled against
+the complete system channel (drift-tracked, 30 s contiguous chunks through a
+fresh stream), both channels decoded whole with VAD chunking (Whisper sees
+full context; windows decode concurrently — macOS default is 16 workers),
+per-segment waveform echo arbitration, dedup, interleave. Live turns are
+display-only; processing publishes step labels so long meetings don't look
+frozen. Cost: roughly real-time ÷ 10 of extra processing on stop — worth it
+for the saved transcript and the summary built on it.
+
 ## 2026-06-11 — Meetings: channels never mixed; turns are the unit of a transcript
 
 Meeting mode used to sum mic + system audio into one mono stream and
