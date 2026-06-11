@@ -244,23 +244,28 @@ struct NotchView: View {
     }
 
     private var result: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
-                Image(systemName: "waveform")
-                    .foregroundStyle(.secondary)
-                Text("Transcribed")
-                    .font(.caption.bold())
+                Circle()
+                    .fill(MurmurTheme.brandGradient)
+                    .frame(width: 7, height: 7)
+                Text("Murmur")
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
                 if model.aiText != nil {
                     Label("AI ready", systemImage: "sparkles")
-                        .font(.caption.bold())
-                        .foregroundStyle(.purple)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(MurmurTheme.accent)
+                } else {
+                    Label("Copied", systemImage: "checkmark.circle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.green)
                 }
             }
 
             Text(model.aiText ?? model.transcript)
-                .font(.body)
+                .font(.system(.body, design: .rounded))
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -268,37 +273,28 @@ struct NotchView: View {
                 .lineLimit(6)
 
             HStack(spacing: 8) {
-                Button {
+                NotchActionButton(icon: "doc.on.doc", title: "Copy") {
                     model.onCopy?()
-                } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
                 }
-                Button {
+                NotchActionButton(icon: "text.cursor", title: "Insert") {
                     model.onInsert?()
-                } label: {
-                    Label("Insert", systemImage: "text.cursor")
                 }
                 Spacer()
                 if model.aiText != nil {
-                    Button {
+                    NotchActionButton(icon: "sparkles", title: "Use AI", prominent: true) {
                         model.onUseAI?()
-                    } label: {
-                        Label("Use AI version", systemImage: "sparkles")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.purple)
                 }
             }
-            .controlSize(.small)
-            .buttonStyle(.bordered)
         }
         .padding(16)
         .frame(width: 380, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(MurmurTheme.accent.opacity(0.25), lineWidth: 0.75)
         )
+        .shadow(color: MurmurTheme.accent.opacity(0.18), radius: 18, y: 6)
     }
 
     private func timeString(_ t: TimeInterval) -> String {

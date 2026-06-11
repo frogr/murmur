@@ -81,21 +81,43 @@ struct MainView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(MainSection.allCases, selection: $section) { item in
-                Label(item.rawValue, systemImage: item.icon)
-                    .tag(item)
+            VStack(spacing: 0) {
+                brandMark
+                List(MainSection.allCases, selection: $section) { item in
+                    Label(item.rawValue, systemImage: item.icon)
+                        .tag(item)
+                }
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
             }
-            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
-            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 188, ideal: 204, max: 240)
         } detail: {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 820, minHeight: 560)
+        .tint(MurmurTheme.accent)
+        .frame(minWidth: 860, minHeight: 580)
         .onChange(of: section) { _, newValue in
             if newValue == .history { history.reload() }
         }
         .onAppear { history.reload() }
+    }
+
+    private var brandMark: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "waveform")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 28, height: 28)
+                .background(MurmurTheme.brandGradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .shadow(color: MurmurTheme.accent.opacity(0.4), radius: 5, y: 2)
+            Text("Murmur")
+                .font(.system(.title3, design: .rounded).weight(.bold))
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 16)
+        .padding(.bottom, 10)
     }
 
     @ViewBuilder
@@ -178,6 +200,10 @@ struct HistoryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            PageHeader(icon: "clock.arrow.circlepath", title: "History", subtitle: "Every dictation and copy, searchable.")
+                .padding(.horizontal, 24)
+                .padding(.top, 24)
+                .padding(.bottom, 14)
             HStack {
                 Picker("", selection: $model.filter) {
                     ForEach(HistoryModel.Filter.allCases) { Text($0.rawValue).tag($0) }
@@ -190,7 +216,8 @@ struct HistoryView: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
             }
-            .padding(12)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 12)
             Divider()
 
             if model.items.isEmpty {
@@ -307,20 +334,19 @@ struct StatsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Your dictation at a glance.")
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 20) {
+                PageHeader(icon: "chart.bar.fill", title: "Stats", subtitle: "Your dictation at a glance.")
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 16)], spacing: 16) {
-                    StatCard(title: "Dictations", value: "\(stats.dictations)", icon: "waveform", tint: .purple)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 16)], spacing: 16) {
+                    StatCard(title: "Dictations", value: "\(stats.dictations)", icon: "waveform", tint: MurmurTheme.accent)
                     StatCard(title: "Words dictated", value: "\(stats.wordsDictated)", icon: "text.word.spacing", tint: .blue)
                     StatCard(title: "Avg words / dictation", value: "\(stats.avgWords)", icon: "chart.bar", tint: .teal)
                     StatCard(title: "Dictations this week", value: "\(stats.thisWeek)", icon: "calendar", tint: .green)
-                    StatCard(title: "Clips captured", value: "\(stats.clips)", icon: "doc.on.clipboard", tint: .gray)
+                    StatCard(title: "Clips captured", value: "\(stats.clips)", icon: "doc.on.clipboard", tint: .indigo)
                     StatCard(title: "Pinned", value: "\(stats.pinned)", icon: "pin.fill", tint: .orange)
                 }
             }
-            .padding(20)
+            .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("Stats")
@@ -353,20 +379,30 @@ private struct StatCard: View {
     let tint: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Image(systemName: icon)
-                .font(.title2)
-                .foregroundStyle(tint)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .background(tint.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: tint.opacity(0.35), radius: 6, y: 2)
             Text(value)
-                .font(.system(size: 30, weight: .bold, design: .rounded))
+                .font(.system(size: 32, weight: .bold, design: .rounded))
                 .contentTransition(.numericText())
             Text(title)
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
-        .padding(16)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .frame(maxWidth: .infinity, minHeight: 124, alignment: .leading)
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.background.secondary)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(tint.opacity(0.16), lineWidth: 1)
+        )
     }
 }
 
@@ -376,8 +412,12 @@ struct DictionaryPage: View {
     @ObservedObject var model: DictionaryModel
 
     var body: some View {
-        DictionaryEditorView(model: model)
-            .navigationTitle("Dictionary")
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(icon: "character.book.closed", title: "Dictionary", subtitle: "Fix names, jargon, and casing on every transcript.")
+                .padding(24)
+            DictionaryEditorView(model: model)
+        }
+        .navigationTitle("Dictionary")
     }
 }
 
@@ -389,6 +429,10 @@ struct StylesView: View {
     @State private var perApp: [(bundle: String, mode: FormattingMode)] = []
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(icon: "sparkles", title: "Styles", subtitle: "How AI cleanup shapes your words.")
+                .padding(.horizontal, 24)
+                .padding(.top, 24)
         Form {
             Section("Default style") {
                 Picker("Style for new apps:", selection: $defaultMode) {
@@ -432,6 +476,7 @@ struct StylesView: View {
             LLMSettingsSection(model: llm)
         }
         .formStyle(.grouped)
+        }
         .navigationTitle("Styles")
         .onAppear(perform: load)
     }
@@ -478,13 +523,18 @@ struct SettingsPage: View {
     let clipStore: ClipStore?
 
     var body: some View {
-        TabView {
-            GeneralSettingsView(models: models, llm: llm)
-                .tabItem { Label("General", systemImage: "gearshape") }
-            ClipboardSettingsView(store: clipStore)
-                .tabItem { Label("Clipboard", systemImage: "doc.on.clipboard") }
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(icon: "gearshape", title: "Settings", subtitle: "Microphone, models, hotkeys, and clipboard.")
+                .padding(.horizontal, 24)
+                .padding(.top, 24)
+            TabView {
+                GeneralSettingsView(models: models, llm: llm)
+                    .tabItem { Label("General", systemImage: "gearshape") }
+                ClipboardSettingsView(store: clipStore)
+                    .tabItem { Label("Clipboard", systemImage: "doc.on.clipboard") }
+            }
+            .padding(.top, 8)
         }
-        .padding(.top, 8)
         .navigationTitle("Settings")
         .onAppear { models.refresh() }
     }

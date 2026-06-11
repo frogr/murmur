@@ -146,6 +146,11 @@ final class DictationController {
             let elapsed = Date().timeIntervalSince(releasedAt)
             log.info("inserted after \(elapsed, format: .fixed(precision: 2), privacy: .public)s")
             onTranscript?(fast)
+            // The transcript always lands on the clipboard automatically, so
+            // it's ready to paste anywhere even if no field was focused. (The
+            // insert above restored the prior clipboard; this is the final
+            // word.) Dedupes against the saved transcript by content hash.
+            copyBestToPasteboard()
             // Show the text in the notch so it's visible and copyable even if
             // no text field was focused in the target app.
             hud.showResult(
@@ -208,6 +213,7 @@ final class DictationController {
                 do {
                     try await self.inserter.replaceLastInsertion(with: upgraded)
                     self.lastInserted = upgraded
+                    self.copyBestToPasteboard()
                 } catch {
                     self.onError?("Could not replace the inserted text: \(error.localizedDescription)")
                 }
