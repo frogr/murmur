@@ -36,6 +36,8 @@ final class DictationController {
     var onPermissionProblem: (() -> Void)?
     var onError: ((String) -> Void)?
     var onTranscript: ((String) -> Void)?
+    /// Right ⌘ + M — forwarded to the app to toggle meeting mode.
+    var onToggleMeeting: (() -> Void)?
 
     private var targetBundleID: String?
 
@@ -59,6 +61,16 @@ final class DictationController {
         hotkey.rearm()
     }
 
+    /// Double-click right ⌘ — starts hands-free dictation if idle, stops it if
+    /// recording (same begin/end path as push-to-talk).
+    func toggleDictation() {
+        switch state {
+        case .idle: beginDictation()
+        case .recording: endDictation()
+        case .transcribing: break
+        }
+    }
+
     func start() {
         capture.levelHandler = { [weak self] level in
             DispatchQueue.main.async {
@@ -67,6 +79,8 @@ final class DictationController {
         }
         hotkey.onHoldBegan = { [weak self] in self?.beginDictation() }
         hotkey.onHoldEnded = { [weak self] in self?.endDictation() }
+        hotkey.onToggleDictation = { [weak self] in self?.toggleDictation() }
+        hotkey.onToggleMeeting = { [weak self] in self?.onToggleMeeting?() }
         hotkey.start()
 
         // Pre-warm the ASR model off the latency-critical path.

@@ -47,6 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindow.clipStore = clipboard.store
         mainWindow.meetingStore = meetingStore
         mainWindow.meetingRecorder = meetingRecorder
+        // Right ⌘ + M toggles meeting recording (and surfaces the window).
+        dictation.onToggleMeeting = { [weak self] in self?.toggleMeeting() }
         dictation.onStateChange = { [weak self] state in
             self?.statusItemController.setState(state)
         }
@@ -84,5 +86,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             mainWindow.show()
         }
+    }
+
+    /// Right ⌘ + M — toggles meeting recording and opens the window on the
+    /// Meetings tab so the live transcript is visible.
+    private func toggleMeeting() {
+        if meetingRecorder.isRecording {
+            meetingRecorder.stop()
+        } else {
+            meetingRecorder.start()
+        }
+        mainWindow.show(section: .meetings)
     }
 }

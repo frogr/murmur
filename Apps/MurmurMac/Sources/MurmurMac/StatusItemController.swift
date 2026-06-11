@@ -51,9 +51,15 @@ final class StatusItemController: NSObject {
         stateMenuItem.isEnabled = false
         menu.addItem(stateMenuItem)
 
-        let hint = NSMenuItem(title: "Hold right ⌘ to dictate", action: nil, keyEquivalent: "")
-        hint.isEnabled = false
-        menu.addItem(hint)
+        for line in [
+            "Hold right ⌘ to dictate",
+            "Double-click right ⌘ to toggle hands-free",
+            "Right ⌘ + M to record a meeting",
+        ] {
+            let hint = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+            hint.isEnabled = false
+            menu.addItem(hint)
+        }
 
         menu.addItem(.separator())
 

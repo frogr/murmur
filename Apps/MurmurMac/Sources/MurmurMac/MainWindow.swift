@@ -7,9 +7,17 @@ import TranscribeKit
 /// Murmur's main application window — the full UI: transcript history, stats,
 /// personal dictionary, LLM style choices, and settings. Promotes Murmur from
 /// a menu-bar utility into a real app you can open and browse.
+/// Shared selection so the app can route the window to a specific section
+/// (e.g. ⌘+M → Meetings) even while it's already open.
+@MainActor
+final class MainNavigation: ObservableObject {
+    @Published var section: MainSection = .history
+}
+
 @MainActor
 final class MainWindowController {
     private var window: NSWindow?
+    let navigation = MainNavigation()
 
     /// Injected by the app delegate so the window shares the live stores and
     /// the dictation pipeline's transcriber.
@@ -37,6 +45,7 @@ final class MainWindowController {
             )
             window.contentView = NSHostingView(
                 rootView: MainView(
+                    navigation: navigation,
                     clipStore: clipStore,
                     transcriber: asr,
                     meetingStore: mStore,
@@ -47,11 +56,17 @@ final class MainWindowController {
         }
         window?.showFrontmost()
     }
+
+    /// Opens the window already on a specific section.
+    func show(section: MainSection) {
+        navigation.section = section
+        show()
+    }
 }
 
 // MARK: - Root
 
-private enum MainSection: String, CaseIterable, Identifiable {
+enum MainSection: String, CaseIterable, Identifiable {
     case history = "History"
     case meetings = "Meetings"
     case stats = "Stats"
@@ -79,21 +94,23 @@ struct MainView: View {
     let clipStore: ClipStore?
     let transcriber: WhisperKitTranscriber
 
+    @ObservedObject var navigation: MainNavigation
     @ObservedObject var meetingStore: MeetingStore
     @ObservedObject var meetingRecorder: MeetingRecorder
 
-    @State private var section: MainSection = .history
     @StateObject private var history: HistoryModel
     @StateObject private var dictionary = DictionaryModel()
     @StateObject private var llm = LLMModel()
     @StateObject private var models: ModelsModel
 
     init(
+        navigation: MainNavigation,
         clipStore: ClipStore?,
         transcriber: WhisperKitTranscriber,
         meetingStore: MeetingStore,
         meetingRecorder: MeetingRecorder
     ) {
+        self.navigation = navigation
         self.clipStore = clipStore
         self.transcriber = transcriber
         self.meetingStore = meetingStore
@@ -106,7 +123,7 @@ struct MainView: View {
         NavigationSplitView {
             VStack(spacing: 0) {
                 brandMark
-                List(MainSection.allCases, selection: $section) { item in
+                List(MainSection.allCases, selection: $navigation.section) { item in
                     Label(item.rawValue, systemImage: item.icon)
                         .tag(item)
                 }
@@ -120,7 +137,7 @@ struct MainView: View {
         }
         .tint(MurmurTheme.accent)
         .frame(minWidth: 860, minHeight: 580)
-        .onChange(of: section) { _, newValue in
+        .onChange(of: navigation.section) { _, newValue in
             if newValue == .history { history.reload() }
         }
         .onAppear { history.reload() }
@@ -145,7 +162,7 @@ struct MainView: View {
 
     @ViewBuilder
     private var detail: some View {
-        switch section {
+        switch navigation.section {
         case .history:
             HistoryView(model: history)
         case .meetings:
