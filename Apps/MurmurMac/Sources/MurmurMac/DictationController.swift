@@ -180,21 +180,49 @@ final class DictationController {
                 return
             }
 
+            // Spoken editing commands: "scratch that" discards the whole take,
+            // "send it" presses Return after inserting, "new line"/"new
+            // paragraph" become real breaks. Detected on the rule-cleaned text
+            // (pre-LLM) so the structural intent is robust; line breaks are
+            // applied last so they survive any LLM reflow.
+            let command = VoiceCommand.parse(fast)
+            if command.discard {
+                log.info("voice command: discard")
+                hud.hide()
+                state = .idle
+                return
+            }
+
             // Decide the single text to insert. In AI modes we clean it up
             // BEFORE inserting (the notch keeps showing "Transcribing…" during
             // the brief wait) so there is exactly one paste — no fast-then-
             // replace double insertion. Falls back to the accurate transcript
             // if the LLM isn't ready in time or fails, so dictation never
             // blocks on or gets truncated by the model.
-            var finalText = fast
-            if mode != .raw, let engine = await currentEngine() {
+            var finalText = command.text
+            if mode != .raw, !finalText.isEmpty, let engine = await currentEngine() {
                 let upgraded = await withTimeout(seconds: Self.llmBudget) {
-                    try await LLMRefiner(engine: engine, mode: mode).refine(fast)
+                    try await LLMRefiner(engine: engine, mode: mode).refine(command.text)
                 }.map(dictionary.refineSync) // user's dictionary wins over the LLM
                 if let upgraded, !upgraded.isEmpty { finalText = upgraded }
             }
+            finalText = VoiceCommand.formatLineBreaks(finalText)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            // "send it" with nothing else (e.g. just submitting a typed draft):
+            // no text to paste, just press Return.
+            if finalText.isEmpty {
+                if command.pressReturnAfter { try? await inserter.pressReturn() }
+                hud.hide()
+                state = .idle
+                return
+            }
 
             try await inserter.insert(finalText)
+            if command.pressReturnAfter {
+                try? await Task.sleep(for: .milliseconds(60))
+                try? await inserter.pressReturn()
+            }
             lastInserted = finalText
             let elapsed = Date().timeIntervalSince(releasedAt)
             log.info("inserted after \(elapsed, format: .fixed(precision: 2), privacy: .public)s")

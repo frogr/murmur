@@ -87,6 +87,15 @@ public final class TextInserter: @unchecked Sendable {
         try await insert(text)
     }
 
+    /// Synthesizes a Return keypress — used by the "send it" voice command to
+    /// submit a message after the text is inserted.
+    public func pressReturn() async throws {
+        guard AccessibilityPermission.isTrusted else {
+            throw InsertError.notTrusted
+        }
+        try postKeystroke(CGKeyCode(kVK_Return), flags: [])
+    }
+
     private func postCommandV() throws {
         try postKeystroke(CGKeyCode(kVK_ANSI_V), flags: .maskCommand)
     }
