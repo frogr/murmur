@@ -329,7 +329,7 @@ private struct HistoryRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: isDictation ? "waveform" : "doc.on.clipboard")
-                .foregroundStyle(isDictation ? .purple : .secondary)
+                .foregroundStyle(isDictation ? AnyShapeStyle(MurmurTheme.accent) : AnyShapeStyle(.secondary))
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.textContent ?? "(non-text item)")

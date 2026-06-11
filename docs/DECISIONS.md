@@ -2,7 +2,41 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
-## 2026-06-11 — Accuracy + bleed: offline reference AEC, turbo model, decoupled preview
+## 2026-06-11 — Meetings: channels never mixed; turns are the unit of a transcript
+
+Meeting mode used to sum mic + system audio into one mono stream and
+transcribe 10-second slices of the blend. That design is unfixable by tuning:
+overlapping speech sums to mush, speaker identity is destroyed at the moment
+of mixing, arbitrary slice boundaries cut words in half, and silent stretches
+get hallucinated filler. Replaced with a dual-channel pipeline:
+
+- Each channel is transcribed separately, with timestamps: mic → "Me",
+  system audio → "Them". Channel separation *is* the speaker diarization —
+  it's exact, free, and on-device (per-voice diarization of the remote side
+  can layer on later).
+- Chunks are cut at the quietest moment in the trailing seconds
+  (`VoiceActivityGate.quietestCut`), not at fixed boundaries.
+- The mic chunk is echo-cancelled against the system stream (the streams are
+  aligned via the mic sample count at system-capture start), so a call played
+  over speakers isn't also attributed to "Me".
+- Chunks with no detected voice are skipped outright — transcribing silence
+  is where hallucinated filler came from.
+- Summaries prompt over "[m:ss] Speaker: text" lines and must cite moments;
+  long meetings condense per-block then summarize the notes (map-reduce) to
+  fit the local model's context.
+
+## 2026-06-11 — Hands-free auto-stop measured by a dedicated fast loop
+
+Hands-free dictation auto-stopped at ~30 s even mid-sentence. Root cause: the
+streaming-preview loop re-transcribed the *entire* growing buffer every pass
+and only updated `lastVoiceAt` once per pass — once a preview pass took longer
+than the 2.5 s silence threshold (≈30 s of audio with tiny.en), the auto-stop
+check always read a stale timestamp. Fixes, structural rather than tuned:
+
+- Voice activity + auto-stop now live in their own 250 ms loop that looks at
+  just the trailing 1.2 s (no transcription, so it can't fall behind).
+- The preview transcribes a bounded trailing window (~12 s), committing older
+  text at a natural pause, so preview latency is constant at any length.
 
 A coordinated pass on transcription quality and speaker bleed (the goal: "don't
 transcribe system audio, stay accurate, stay fast").

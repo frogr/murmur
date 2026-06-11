@@ -196,9 +196,13 @@ final class MeetingRecorder: ObservableObject {
                 var params = EchoCanceller.Parameters()
                 // Start-time measurement error + SCK latency + acoustic path.
                 params.maxDelaySeconds = 1.2
-                chunk = EchoCanceller.cancel(
-                    mic: chunk, reference: reference, sampleRate: sr, parameters: params
-                )
+                // Heavy DSP — keep it off the main actor so the UI never hitches.
+                let mic = chunk
+                chunk = await Task.detached(priority: .userInitiated) {
+                    EchoCanceller.cancel(
+                        mic: mic, reference: reference, sampleRate: sr, parameters: params
+                    )
+                }.value
             }
         }
 

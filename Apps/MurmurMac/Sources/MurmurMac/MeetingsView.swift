@@ -13,7 +13,7 @@ struct MeetingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                PageHeader(icon: "person.wave.2.fill", title: "Meetings", subtitle: "Record long sessions, get a summary.")
+                PageHeader(icon: "person.wave.2.fill", title: "Meetings", subtitle: "Speaker-labeled transcripts and cited notes, all on-device.")
                 Spacer()
                 recordButton
             }
@@ -103,7 +103,7 @@ struct MeetingsView: View {
                 .foregroundStyle(MurmurTheme.accent.opacity(0.6))
             Text("No meetings yet")
                 .font(.headline)
-            Text("Hit Record to capture a session — Murmur transcribes live and summarizes it when you stop.")
+            Text("Hit Record — Murmur transcribes you and the call live (Me / Them) and writes a summary with cited action items when you stop.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

@@ -338,9 +338,12 @@ final class DictationController {
         // Wider delay search: the SCK reference stream starts a little after the
         // mic, so the bulk offset can be a few hundred ms.
         params.maxDelaySeconds = 0.8
-        let cleaned = EchoCanceller.cancel(
-            mic: mic, reference: reference, sampleRate: sampleRate, parameters: params
-        )
+        // Heavy DSP — keep it off the main actor so the notch stays fluid.
+        let cleaned = await Task.detached(priority: .userInitiated) {
+            EchoCanceller.cancel(
+                mic: mic, reference: reference, sampleRate: sampleRate, parameters: params
+            )
+        }.value
         log.info("echo cancellation applied (ref \(reference.count, privacy: .public) samples)")
         return cleaned
     }
