@@ -1,22 +1,36 @@
 import AppKit
 import SwiftUI
 
-/// Model behind the HUD pill: a rolling window of audio levels plus a phase
-/// (listening / transcribing / refining / upgrade offer).
+/// Model behind the notch: a rolling window of audio levels, an elapsed
+/// timer, the live phase, and (once transcribed) the visible transcript plus
+/// an optional AI-refined version. The notch is the user's window onto a
+/// dictation — text is always shown and copyable, even when no text field is
+/// focused in the target app.
 @MainActor
 final class HUDModel: ObservableObject {
-    static let barCount = 36
+    static let barCount = 28
 
     @Published var levels: [Float] = Array(repeating: 0, count: HUDModel.barCount)
+    @Published var elapsed: TimeInterval = 0
     @Published var phase: Phase = .listening
 
-    enum Phase {
+    /// The rule-cleaned transcript shown after transcription.
+    @Published var transcript: String = ""
+    /// The AI-refined version, filled in if the LLM finishes in time.
+    @Published var aiText: String?
+
+    /// Copy the currently-best text (AI if present, else transcript).
+    var onCopy: (() -> Void)?
+    /// Re-insert the transcript at the cursor in the target app.
+    var onInsert: (() -> Void)?
+    /// Swap the inserted text for the AI version.
+    var onUseAI: (() -> Void)?
+
+    enum Phase: Equatable {
         case listening
         case transcribing
-        /// Inserted already; LLM still racing its budget.
-        case refining
-        /// LLM result ready — one click replaces the inserted text.
-        case upgradeOffer(replace: () -> Void)
+        /// Transcribed and inserted; text is on screen, AI may still arrive.
+        case result
     }
 
     func push(level: Float) {
@@ -26,28 +40,34 @@ final class HUDModel: ObservableObject {
 
     func reset() {
         levels = Array(repeating: 0, count: Self.barCount)
+        elapsed = 0
         phase = .listening
+        transcript = ""
+        aiText = nil
     }
 }
 
-/// Hosting view that responds to the first click even though the HUD panel
-/// never becomes key (the target app keeps focus) — without this, the
-/// Replace button needs two clicks.
+/// Hosting view that responds to the first click even though the notch panel
+/// never becomes key (the target app keeps focus) — without this, buttons
+/// need two clicks.
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// Borderless floating pill shown near the bottom of the screen while a
-/// dictation is in flight. Non-activating so focus stays in the target app.
+/// Borderless floating notch anchored at top-center (under the menu bar /
+/// camera notch), Wispr-style. Non-activating so focus stays in the target
+/// app. Grows from a compact recording pill into a result card.
 @MainActor
 final class HUDController {
     private let panel: NSPanel
     let model = HUDModel()
     private var autoHideTask: Task<Void, Never>?
+    private var elapsedTimer: Timer?
+    private var recordingStart: Date?
 
     init() {
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 280, height: 56),
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 200),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: true
@@ -59,43 +79,104 @@ final class HUDController {
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
-        panel.contentView = FirstMouseHostingView(rootView: HUDPillView(model: model))
+        let host = FirstMouseHostingView(rootView: NotchView(model: model))
+        host.autoresizingMask = [.width, .height]
+        panel.contentView = host
     }
 
     func show() {
         cancelAutoHide()
         model.reset()
         panel.ignoresMouseEvents = true
-        position()
+        recordingStart = Date()
+        startElapsedTimer()
+        layout()
         panel.orderFrontRegardless()
     }
 
     func showTranscribing() {
+        stopElapsedTimer()
         model.phase = .transcribing
+        layout()
     }
 
-    /// Inserted; LLM still working. Subtle state, auto-resolved by either
-    /// an upgrade offer or hide().
-    func showRefining() {
-        model.phase = .refining
-    }
-
-    /// Offers the LLM replacement; auto-dismisses after a few seconds.
-    func showUpgradeOffer(replace: @escaping () -> Void) {
-        model.phase = .upgradeOffer(replace: replace)
+    /// Transcribed and inserted: show the text with Copy / Insert. Stays up
+    /// long enough to read and copy; auto-hides if untouched.
+    func showResult(
+        transcript: String,
+        onCopy: @escaping () -> Void,
+        onInsert: @escaping () -> Void
+    ) {
+        stopElapsedTimer()
+        model.transcript = transcript
+        model.aiText = nil
+        model.onCopy = onCopy
+        model.onInsert = onInsert
+        model.onUseAI = nil
+        model.phase = .result
         panel.ignoresMouseEvents = false
+        layout()
         panel.orderFrontRegardless()
-        scheduleAutoHide(after: .seconds(5))
+        scheduleAutoHide(after: .seconds(8))
+    }
+
+    /// The AI version landed in time — show it inline with a "Use AI" action.
+    func showAIVersion(_ text: String, onUseAI: @escaping () -> Void) {
+        guard model.phase == .result else { return }
+        model.aiText = text
+        model.onUseAI = onUseAI
+        panel.ignoresMouseEvents = false
+        layout()
+        panel.orderFrontRegardless()
+        scheduleAutoHide(after: .seconds(10))
     }
 
     func hide() {
         cancelAutoHide()
+        stopElapsedTimer()
         panel.ignoresMouseEvents = true
         panel.orderOut(nil)
     }
 
     func push(level: Float) {
         model.push(level: level)
+    }
+
+    // MARK: - Layout
+
+    /// Sizes the panel to its SwiftUI content and re-centers it at the top.
+    private func layout() {
+        guard let host = panel.contentView else { return }
+        let fitting = host.fittingSize
+        let width: CGFloat = model.phase == .result ? max(360, fitting.width) : 300
+        let height = max(54, fitting.height)
+        guard let screen = NSScreen.main else {
+            panel.setContentSize(NSSize(width: width, height: height))
+            return
+        }
+        let frame = screen.visibleFrame
+        panel.setContentSize(NSSize(width: width, height: height))
+        panel.setFrameOrigin(NSPoint(
+            x: frame.midX - width / 2,
+            y: frame.maxY - height - 8
+        ))
+    }
+
+    // MARK: - Timers
+
+    private func startElapsedTimer() {
+        stopElapsedTimer()
+        elapsedTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let start = self.recordingStart else { return }
+                self.model.elapsed = Date().timeIntervalSince(start)
+            }
+        }
+    }
+
+    private func stopElapsedTimer() {
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
     }
 
     private func scheduleAutoHide(after duration: Duration) {
@@ -111,54 +192,118 @@ final class HUDController {
         autoHideTask?.cancel()
         autoHideTask = nil
     }
-
-    private func position() {
-        guard let screen = NSScreen.main else { return }
-        let frame = screen.visibleFrame
-        let size = panel.frame.size
-        panel.setFrameOrigin(NSPoint(
-            x: frame.midX - size.width / 2,
-            y: frame.minY + 80
-        ))
-    }
 }
 
-struct HUDPillView: View {
+// MARK: - Views
+
+struct NotchView: View {
     @ObservedObject var model: HUDModel
 
     var body: some View {
-        HStack(spacing: 10) {
+        Group {
             switch model.phase {
             case .listening:
-                Image(systemName: "mic.fill")
-                    .foregroundStyle(.red)
-                WaveformView(levels: model.levels)
+                listening
             case .transcribing:
-                ProgressView()
-                    .controlSize(.small)
-                Text("Transcribing…")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            case .refining:
-                Image(systemName: "sparkles")
-                    .foregroundStyle(.purple)
-                Text("Inserted — refining…")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            case .upgradeOffer(let replace):
-                Image(systemName: "sparkles")
-                    .foregroundStyle(.purple)
-                Text("AI version ready")
-                    .font(.callout)
-                Button("Replace") { replace() }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                transcribing
+            case .result:
+                result
             }
         }
+        .frame(maxWidth: .infinity)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: model.phase)
+    }
+
+    private var listening: some View {
+        HStack(spacing: 12) {
+            Circle()
+                .fill(.red)
+                .frame(width: 9, height: 9)
+            WaveformView(levels: model.levels)
+            Text(timeString(model.elapsed))
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
         .padding(.horizontal, 18)
-        .frame(width: 280, height: 56)
+        .frame(height: 54)
         .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.separator, lineWidth: 0.5))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+    }
+
+    private var transcribing: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text("Transcribing…")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 54)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+    }
+
+    private var result: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "waveform")
+                    .foregroundStyle(.secondary)
+                Text("Transcribed")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if model.aiText != nil {
+                    Label("AI ready", systemImage: "sparkles")
+                        .font(.caption.bold())
+                        .foregroundStyle(.purple)
+                }
+            }
+
+            Text(model.aiText ?? model.transcript)
+                .font(.body)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .lineLimit(6)
+
+            HStack(spacing: 8) {
+                Button {
+                    model.onCopy?()
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                }
+                Button {
+                    model.onInsert?()
+                } label: {
+                    Label("Insert", systemImage: "text.cursor")
+                }
+                Spacer()
+                if model.aiText != nil {
+                    Button {
+                        model.onUseAI?()
+                    } label: {
+                        Label("Use AI version", systemImage: "sparkles")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.purple)
+                }
+            }
+            .controlSize(.small)
+            .buttonStyle(.bordered)
+        }
+        .padding(16)
+        .frame(width: 380, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
+        )
+    }
+
+    private func timeString(_ t: TimeInterval) -> String {
+        let s = Int(t)
+        return String(format: "%d:%02d", s / 60, s % 60)
     }
 }
 

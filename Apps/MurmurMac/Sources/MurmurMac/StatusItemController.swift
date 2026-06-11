@@ -12,6 +12,7 @@ final class StatusItemController: NSObject {
     var onShowPermissions: (() -> Void)?
     var onShowSettings: (() -> Void)?
     var onShowClipboard: (() -> Void)?
+    var onShowMain: (() -> Void)?
     var onSelectMode: ((FormattingMode) -> Void)?
 
     private(set) var state: RecordingState = .idle {
@@ -53,6 +54,14 @@ final class StatusItemController: NSObject {
         let hint = NSMenuItem(title: "Hold right ⌘ to dictate", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
+
+        menu.addItem(.separator())
+
+        let main = NSMenuItem(
+            title: "Open Murmur", action: #selector(showMain), keyEquivalent: "o"
+        )
+        main.target = self
+        menu.addItem(main)
 
         menu.addItem(.separator())
 
@@ -103,6 +112,10 @@ final class StatusItemController: NSObject {
 
     @objc private func showClipboard() {
         onShowClipboard?()
+    }
+
+    @objc private func showMain() {
+        onShowMain?()
     }
 
     @objc private func selectMode(_ sender: NSMenuItem) {

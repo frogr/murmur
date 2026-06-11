@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var clipboardPanel: ClipboardPanelController!
     private let permissions = PermissionsWindowController()
     private let settings = SettingsWindowController()
+    private let mainWindow = MainWindowController()
     private let clipboard = ClipboardController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -21,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         statusItemController.onShowPermissions = { [weak self] in self?.permissions.show() }
         statusItemController.onShowSettings = { [weak self] in self?.settings.show() }
+        statusItemController.onShowMain = { [weak self] in self?.mainWindow.show() }
         statusItemController.onSelectMode = { [weak self] mode in
             // Remember per frontmost bundle ID (status-item clicks don't
             // steal frontmost from the user's app).
@@ -34,6 +36,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dictation = DictationController()
         settings.transcriber = dictation.transcriber
         settings.clipStore = clipboard.store
+        mainWindow.transcriber = dictation.transcriber
+        mainWindow.clipStore = clipboard.store
         dictation.onStateChange = { [weak self] state in
             self?.statusItemController.setState(state)
         }
@@ -65,7 +69,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         if permissions.needsOnboarding {
+            // After the user grants everything, drop them into the app.
+            permissions.onCompleted = { [weak self] in self?.mainWindow.show() }
             permissions.show()
+        } else {
+            mainWindow.show()
         }
     }
 }

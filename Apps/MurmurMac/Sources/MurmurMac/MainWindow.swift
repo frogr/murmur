@@ -1,0 +1,491 @@
+import AppKit
+import ClipKit
+import MurmurCore
+import SwiftUI
+import TranscribeKit
+
+/// Murmur's main application window — the full UI: transcript history, stats,
+/// personal dictionary, LLM style choices, and settings. Promotes Murmur from
+/// a menu-bar utility into a real app you can open and browse.
+@MainActor
+final class MainWindowController {
+    private var window: NSWindow?
+
+    /// Injected by the app delegate so the window shares the live stores and
+    /// the dictation pipeline's transcriber.
+    var transcriber: WhisperKitTranscriber?
+    var clipStore: ClipStore?
+
+    func show() {
+        if window == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 880, height: 600),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "Murmur"
+            window.titlebarAppearsTransparent = false
+            window.isReleasedWhenClosed = false
+            window.setFrameAutosaveName("MurmurMainWindow")
+            window.contentView = NSHostingView(
+                rootView: MainView(
+                    clipStore: clipStore,
+                    transcriber: transcriber ?? WhisperKitTranscriber()
+                )
+            )
+            self.window = window
+        }
+        window?.showFrontmost()
+    }
+}
+
+// MARK: - Root
+
+private enum MainSection: String, CaseIterable, Identifiable {
+    case history = "History"
+    case stats = "Stats"
+    case dictionary = "Dictionary"
+    case styles = "Styles"
+    case settings = "Settings"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .history: "clock.arrow.circlepath"
+        case .stats: "chart.bar.fill"
+        case .dictionary: "character.book.closed"
+        case .styles: "sparkles"
+        case .settings: "gearshape"
+        }
+    }
+}
+
+struct MainView: View {
+    let clipStore: ClipStore?
+    let transcriber: WhisperKitTranscriber
+
+    @State private var section: MainSection = .history
+    @StateObject private var history: HistoryModel
+    @StateObject private var dictionary = DictionaryModel()
+    @StateObject private var llm = LLMModel()
+    @StateObject private var models: ModelsModel
+
+    init(clipStore: ClipStore?, transcriber: WhisperKitTranscriber) {
+        self.clipStore = clipStore
+        self.transcriber = transcriber
+        _history = StateObject(wrappedValue: HistoryModel(store: clipStore))
+        _models = StateObject(wrappedValue: ModelsModel(transcriber: transcriber))
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            List(MainSection.allCases, selection: $section) { item in
+                Label(item.rawValue, systemImage: item.icon)
+                    .tag(item)
+            }
+            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
+            .listStyle(.sidebar)
+        } detail: {
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(minWidth: 820, minHeight: 560)
+        .onChange(of: section) { _, newValue in
+            if newValue == .history { history.reload() }
+        }
+        .onAppear { history.reload() }
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        switch section {
+        case .history:
+            HistoryView(model: history)
+        case .stats:
+            StatsView(store: clipStore)
+        case .dictionary:
+            DictionaryPage(model: dictionary)
+        case .styles:
+            StylesView(llm: llm)
+        case .settings:
+            SettingsPage(models: models, llm: llm, clipStore: clipStore)
+        }
+    }
+}
+
+// MARK: - History
+
+/// Bundle ID stamped on saved dictation transcripts (vs. copied clips).
+let murmurBundleID = Bundle.main.bundleIdentifier ?? "com.murmur.mac"
+
+@MainActor
+final class HistoryModel: ObservableObject {
+    @Published var items: [ClipItem] = []
+    @Published var search = "" { didSet { reload() } }
+    @Published var filter: Filter = .all { didSet { reload() } }
+
+    let store: ClipStore?
+
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case dictations = "Dictations"
+        case copied = "Copied"
+        var id: String { rawValue }
+    }
+
+    init(store: ClipStore?) {
+        self.store = store
+    }
+
+    func reload() {
+        guard let store else { items = []; return }
+        let query = search.isEmpty ? nil : search
+        let all = (try? store.items(matching: query, limit: 500)) ?? []
+        items = all.filter { item in
+            switch filter {
+            case .all: return true
+            case .dictations: return item.sourceBundleID == murmurBundleID
+            case .copied: return item.sourceBundleID != murmurBundleID
+            }
+        }
+    }
+
+    func copy(_ item: ClipItem) {
+        guard let text = item.textContent else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    func togglePin(_ item: ClipItem) {
+        guard let id = item.id else { return }
+        try? store?.togglePin(id: id)
+        reload()
+    }
+
+    func delete(_ item: ClipItem) {
+        guard let id = item.id else { return }
+        try? store?.delete(id: id)
+        reload()
+    }
+}
+
+struct HistoryView: View {
+    @ObservedObject var model: HistoryModel
+    @State private var copiedID: Int64?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Picker("", selection: $model.filter) {
+                    ForEach(HistoryModel.Filter.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 280)
+                Spacer()
+                TextField("Search", text: $model.search)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 220)
+            }
+            .padding(12)
+            Divider()
+
+            if model.items.isEmpty {
+                emptyState
+            } else {
+                List {
+                    ForEach(model.items) { item in
+                        HistoryRow(
+                            item: item,
+                            justCopied: copiedID == item.id,
+                            onCopy: {
+                                model.copy(item)
+                                copiedID = item.id
+                            },
+                            onPin: { model.togglePin(item) },
+                            onDelete: { model.delete(item) }
+                        )
+                    }
+                }
+                .listStyle(.inset)
+            }
+        }
+        .navigationTitle("History")
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "clock.arrow.circlepath")
+                .font(.system(size: 36))
+                .foregroundStyle(.tertiary)
+            Text(model.search.isEmpty ? "No history yet" : "No matches")
+                .font(.headline)
+            Text("Hold right ⌘ and speak — your transcripts show up here.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct HistoryRow: View {
+    let item: ClipItem
+    let justCopied: Bool
+    let onCopy: () -> Void
+    let onPin: () -> Void
+    let onDelete: () -> Void
+
+    private var isDictation: Bool { item.sourceBundleID == murmurBundleID }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: isDictation ? "waveform" : "doc.on.clipboard")
+                .foregroundStyle(isDictation ? .purple : .secondary)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.textContent ?? "(non-text item)")
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+                HStack(spacing: 8) {
+                    if item.isPinned {
+                        Image(systemName: "pin.fill").foregroundStyle(.orange)
+                    }
+                    Text(isDictation ? "Dictation" : "Copied")
+                    Text("·")
+                    Text("\(wordCount(item.textContent)) words")
+                    Text("·")
+                    Text(item.createdAt, format: .relative(presentation: .named))
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            HStack(spacing: 2) {
+                Button(action: onCopy) {
+                    Image(systemName: justCopied ? "checkmark" : "doc.on.doc")
+                        .foregroundStyle(justCopied ? .green : .secondary)
+                }
+                .help("Copy")
+                Button(action: onPin) {
+                    Image(systemName: item.isPinned ? "pin.slash" : "pin")
+                }
+                .help(item.isPinned ? "Unpin" : "Pin")
+                Button(action: onDelete) {
+                    Image(systemName: "trash")
+                }
+                .help("Delete")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+private func wordCount(_ text: String?) -> Int {
+    guard let text else { return 0 }
+    return text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
+}
+
+// MARK: - Stats
+
+struct StatsView: View {
+    let store: ClipStore?
+    @State private var stats = Stats()
+
+    struct Stats {
+        var dictations = 0
+        var wordsDictated = 0
+        var clips = 0
+        var pinned = 0
+        var thisWeek = 0
+        var avgWords = 0
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Your dictation at a glance.")
+                    .foregroundStyle(.secondary)
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 16)], spacing: 16) {
+                    StatCard(title: "Dictations", value: "\(stats.dictations)", icon: "waveform", tint: .purple)
+                    StatCard(title: "Words dictated", value: "\(stats.wordsDictated)", icon: "text.word.spacing", tint: .blue)
+                    StatCard(title: "Avg words / dictation", value: "\(stats.avgWords)", icon: "chart.bar", tint: .teal)
+                    StatCard(title: "Dictations this week", value: "\(stats.thisWeek)", icon: "calendar", tint: .green)
+                    StatCard(title: "Clips captured", value: "\(stats.clips)", icon: "doc.on.clipboard", tint: .gray)
+                    StatCard(title: "Pinned", value: "\(stats.pinned)", icon: "pin.fill", tint: .orange)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .navigationTitle("Stats")
+        .onAppear(perform: compute)
+    }
+
+    private func compute() {
+        guard let store else { return }
+        let all = (try? store.items(limit: 5000)) ?? []
+        var s = Stats()
+        s.clips = all.count
+        let weekAgo = Date().addingTimeInterval(-7 * 24 * 3600)
+        for item in all {
+            if item.isPinned { s.pinned += 1 }
+            if item.sourceBundleID == murmurBundleID {
+                s.dictations += 1
+                s.wordsDictated += wordCount(item.textContent)
+                if item.createdAt >= weekAgo { s.thisWeek += 1 }
+            }
+        }
+        s.avgWords = s.dictations > 0 ? s.wordsDictated / s.dictations : 0
+        stats = s
+    }
+}
+
+private struct StatCard: View {
+    let title: String
+    let value: String
+    let icon: String
+    let tint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Image(systemName: icon)
+                .font(.title2)
+                .foregroundStyle(tint)
+            Text(value)
+                .font(.system(size: 30, weight: .bold, design: .rounded))
+                .contentTransition(.numericText())
+            Text(title)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
+        .padding(16)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+// MARK: - Dictionary page
+
+struct DictionaryPage: View {
+    @ObservedObject var model: DictionaryModel
+
+    var body: some View {
+        DictionaryEditorView(model: model)
+            .navigationTitle("Dictionary")
+    }
+}
+
+// MARK: - Styles
+
+struct StylesView: View {
+    @ObservedObject var llm: LLMModel
+    @State private var defaultMode: FormattingMode = SettingsStore.shared.get(.modePolicy).defaultMode
+    @State private var perApp: [(bundle: String, mode: FormattingMode)] = []
+
+    var body: some View {
+        Form {
+            Section("Default style") {
+                Picker("Style for new apps:", selection: $defaultMode) {
+                    ForEach(FormattingMode.allCases, id: \.self) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .onChange(of: defaultMode) { _, newValue in
+                    var policy = SettingsStore.shared.get(.modePolicy)
+                    policy.set(newValue, for: nil)
+                    SettingsStore.shared.set(.modePolicy, to: policy)
+                }
+                Text(styleBlurb(defaultMode))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Per-app overrides") {
+                if perApp.isEmpty {
+                    Text("None yet. Set one from the menu bar → Mode while that app is frontmost.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(perApp, id: \.bundle) { entry in
+                        HStack {
+                            Text(appName(entry.bundle))
+                            Spacer()
+                            Text(entry.mode.displayName)
+                                .foregroundStyle(.secondary)
+                            Button(role: .destructive) {
+                                removeOverride(entry.bundle)
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
+
+            LLMSettingsSection(model: llm)
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Styles")
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        let policy = SettingsStore.shared.get(.modePolicy)
+        defaultMode = policy.defaultMode
+        perApp = policy.perApp
+            .map { (bundle: $0.key, mode: $0.value) }
+            .sorted { appName($0.bundle) < appName($1.bundle) }
+        llm.refresh()
+    }
+
+    private func removeOverride(_ bundle: String) {
+        var policy = SettingsStore.shared.get(.modePolicy)
+        policy.perApp.removeValue(forKey: bundle)
+        SettingsStore.shared.set(.modePolicy, to: policy)
+        load()
+    }
+
+    private func appName(_ bundle: String) -> String {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+            return FileManager.default.displayName(atPath: url.path)
+                .replacingOccurrences(of: ".app", with: "")
+        }
+        return bundle
+    }
+
+    private func styleBlurb(_ mode: FormattingMode) -> String {
+        switch mode {
+        case .raw: "Inserts the rule-cleaned transcript exactly — no AI rewrite."
+        case .prose: "Cleans fillers and false starts into flowing sentences."
+        case .bullets: "Turns spoken thoughts into a tidy bulleted list."
+        case .email: "Formats dictation as a polite, structured email."
+        }
+    }
+}
+
+// MARK: - Settings page
+
+struct SettingsPage: View {
+    @ObservedObject var models: ModelsModel
+    @ObservedObject var llm: LLMModel
+    let clipStore: ClipStore?
+
+    var body: some View {
+        TabView {
+            GeneralSettingsView(models: models, llm: llm)
+                .tabItem { Label("General", systemImage: "gearshape") }
+            ClipboardSettingsView(store: clipStore)
+                .tabItem { Label("Clipboard", systemImage: "doc.on.clipboard") }
+        }
+        .padding(.top, 8)
+        .navigationTitle("Settings")
+        .onAppear { models.refresh() }
+    }
+}

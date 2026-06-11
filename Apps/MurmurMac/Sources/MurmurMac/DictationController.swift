@@ -39,6 +39,12 @@ final class DictationController {
 
     private var targetBundleID: String?
 
+    /// The most recent inserted text and its AI upgrade, so the notch's
+    /// Copy / Insert buttons can act on the best available version even after
+    /// the async LLM result lands.
+    private var lastInserted: String = ""
+    private var lastAIText: String?
+
     private(set) var state: RecordingState = .idle {
         didSet { onStateChange?(state) }
     }
@@ -135,9 +141,18 @@ final class DictationController {
             // Hard rule: insert fast, never wait for the LLM.
             try await inserter.insert(fast)
             inserted = fast
+            lastInserted = fast
+            lastAIText = nil
             let elapsed = Date().timeIntervalSince(releasedAt)
             log.info("inserted after \(elapsed, format: .fixed(precision: 2), privacy: .public)s")
             onTranscript?(fast)
+            // Show the text in the notch so it's visible and copyable even if
+            // no text field was focused in the target app.
+            hud.showResult(
+                transcript: fast,
+                onCopy: { [weak self] in self?.copyBestToPasteboard() },
+                onInsert: { [weak self] in self?.insertBestAtCursor() }
+            )
         } catch TextInserter.InsertError.notTrusted {
             onPermissionProblem?()
             hud.hide()
@@ -166,44 +181,61 @@ final class DictationController {
         )
     }
 
-    /// Races the LLM against the remaining budget; on success the HUD offers
-    /// a one-click replacement, otherwise the result is discarded (PRD).
+    /// Races the LLM against the remaining budget; on success the notch shows
+    /// the AI version with a one-click "Use AI" replacement, otherwise the
+    /// result is discarded and the notch keeps the fast text (PRD).
     private func offerUpgrade(
         of inserted: String,
         mode: FormattingMode,
         dictionary: DictionaryRefiner,
         releasedAt: Date
     ) async {
-        guard mode != .raw, let engine = await currentEngine() else {
-            hud.hide()
-            return
-        }
+        guard mode != .raw, let engine = await currentEngine() else { return }
         let remaining = Self.llmBudget - Date().timeIntervalSince(releasedAt)
-        guard remaining > 0.2 else {
-            hud.hide()
-            return
-        }
-        hud.showRefining()
+        guard remaining > 0.2 else { return }
 
         let refiner = LLMRefiner(engine: engine, mode: mode)
         let upgraded = await withTimeout(seconds: remaining) {
             try await refiner.refine(inserted)
         }.map(dictionary.refineSync) // user's terms win even over the LLM
 
-        guard let upgraded, upgraded != inserted else {
-            hud.hide()
-            return
-        }
+        guard let upgraded, upgraded != inserted else { return }
+        lastAIText = upgraded
         log.info("LLM upgrade ready in \(Date().timeIntervalSince(releasedAt), format: .fixed(precision: 2), privacy: .public)s")
-        hud.showUpgradeOffer { [weak self] in
+        hud.showAIVersion(upgraded) { [weak self] in
             guard let self else { return }
-            self.hud.hide()
             Task {
                 do {
                     try await self.inserter.replaceLastInsertion(with: upgraded)
+                    self.lastInserted = upgraded
                 } catch {
                     self.onError?("Could not replace the inserted text: \(error.localizedDescription)")
                 }
+                self.hud.hide()
+            }
+        }
+    }
+
+    /// Copies the best available text (AI version if ready, else the fast
+    /// transcript) to the clipboard — the notch's Copy button.
+    private func copyBestToPasteboard() {
+        let text = lastAIText ?? lastInserted
+        guard !text.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    /// Re-inserts the best available text at the current cursor — the notch's
+    /// Insert button, for when no field was focused during dictation.
+    private func insertBestAtCursor() {
+        let text = lastAIText ?? lastInserted
+        guard !text.isEmpty else { return }
+        Task { [weak self] in
+            do {
+                try await self?.inserter.insert(text)
+            } catch {
+                self?.onError?("Could not insert the text: \(error.localizedDescription)")
             }
         }
     }

@@ -72,6 +72,10 @@ final class PermissionsWindowController: NSObject, NSWindowDelegate {
         set { model.onAccessibilityGranted = newValue }
     }
 
+    /// Called after onboarding finishes and the window auto-dismisses, so the
+    /// app can drop the user straight into the main window.
+    var onCompleted: (() -> Void)?
+
     override init() {
         super.init()
         // Once everything is granted, briefly show the confirmation, then
@@ -113,6 +117,7 @@ final class PermissionsWindowController: NSObject, NSWindowDelegate {
             guard !Task.isCancelled else { return }
             self?.model.stopPolling()
             self?.window?.close()
+            self?.onCompleted?()
         }
     }
 
@@ -162,11 +167,6 @@ struct PermissionsView: View {
                 Label("All set — hold right ⌘ and start talking.", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                     .font(.callout)
-            } else if !model.accessibility {
-                Text("Toggled Murmur on but still \"Not granted\"? Remove Murmur from the list (select it, click −), then add it again. To make the grant survive rebuilds, run `make setup-signing` once.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(24)
