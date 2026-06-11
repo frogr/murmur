@@ -19,6 +19,35 @@ settings model — are already platform-neutral Swift and port as-is.
 
 The keyboard is the product; the main app is the control center.
 
+## The trigger: Action Button (the Wispr-Flow feel)
+
+The single best iOS trigger is the **iPhone Action Button** — the closest
+thing to "hold a key and talk" that iOS allows, and the flow worth designing
+around first. iOS exposes the Action Button only via **Shortcuts / App
+Intents**, so Murmur ships an **App Intent** ("Dictate with Murmur") that the
+user assigns to the Action Button once.
+
+Two flows, pick per testing:
+
+1. **Press → record → press → done.** First press launches Murmur (or wakes a
+   lightweight recording surface) and starts capture; the second press stops,
+   transcribes + refines on-device, and drops the result on the **clipboard**
+   (and into the keyboard's recents). Paste anywhere. Simple, reliable, no
+   Full Access needed.
+2. **Press-and-hold (where supported) / Live Activity.** Show a Dynamic
+   Island / Live Activity "Murmur is listening" while recording, ending on
+   release — the closest analog to the Mac's hold-to-talk. More moving parts;
+   build after flow 1 works.
+
+Because it's an App Intent, the same trigger also drops into the **Shortcuts**
+app and **"Hey Siri, dictate with Murmur"** for free — and on Apple Watch /
+CarPlay later. Design the intent so its result is *both* returned to Shortcuts
+(for chaining) and placed on the clipboard, so the Action Button path and the
+keyboard path share one engine.
+
+This is M2-parallel: stand up the `AppIntent` + clipboard hand-off alongside
+the keyboard's mic button; they call the same capture→ASR→refine code.
+
 ## Architecture — what ports unchanged
 
 These packages are already iOS-clean (no AppKit, minimal deps) and are the
@@ -109,10 +138,13 @@ Targets:
 targets building; App Group wired; MurmurCore/RefineKit added as local
 package deps. Keyboard shows a static mic button and can `insertText("hello")`.
 
-**M2 — Dictation in the keyboard.** Mic button → AVAudioSession record →
-`AppleSpeechTranscriber` → `RuleRefiner`+`DictionaryRefiner` → `insertText`.
-Live waveform. This is the MVP: a working dictation keyboard with the user's
-dictionary applied.
+**M2 — Dictation in the keyboard + Action Button.** Mic button →
+AVAudioSession record → `AppleSpeechTranscriber` →
+`RuleRefiner`+`DictionaryRefiner` → `insertText`. Live waveform. In parallel,
+the **"Dictate with Murmur" App Intent** (Action Button / Shortcuts / Siri):
+press → record → press → result on the clipboard, sharing the exact same
+engine. This is the MVP: a working dictation keyboard *and* the Action-Button
+flow, with the user's dictionary applied.
 
 **M3 — Main app.** Onboarding (enable keyboard + Full Access walkthrough),
 Dictionary editor (writes the App-Group dictionary the keyboard reads),

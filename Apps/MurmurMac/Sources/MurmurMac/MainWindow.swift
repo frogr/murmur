@@ -57,6 +57,7 @@ private enum MainSection: String, CaseIterable, Identifiable {
     case stats = "Stats"
     case dictionary = "Dictionary"
     case styles = "Styles"
+    case privacy = "Privacy"
     case settings = "Settings"
 
     var id: String { rawValue }
@@ -68,6 +69,7 @@ private enum MainSection: String, CaseIterable, Identifiable {
         case .stats: "chart.bar.fill"
         case .dictionary: "character.book.closed"
         case .styles: "sparkles"
+        case .privacy: "lock.shield.fill"
         case .settings: "gearshape"
         }
     }
@@ -154,6 +156,8 @@ struct MainView: View {
             DictionaryPage(model: dictionary)
         case .styles:
             StylesView(llm: llm)
+        case .privacy:
+            PrivacyView()
         case .settings:
             SettingsPage(models: models, llm: llm, clipStore: clipStore)
         }
