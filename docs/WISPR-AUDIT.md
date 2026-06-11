@@ -16,8 +16,8 @@ functionality" and surpass it on the things that matter (privacy, depth).
 | Formatting modes (prose/bullets/email) | ✅ | ✅ + per-app defaults |
 | Personal dictionary / vocabulary | ✅ | ✅ literal + regex |
 | Dictation history | ✅ | ✅ searchable + stats |
-| Real-time streaming transcript | ✅ | ⚠️ batch at release (no live words) |
-| Voice/command mode ("scratch that") | ✅ | ❌ not yet |
+| Real-time streaming transcript | ✅ | ✅ live partial in the notch |
+| Voice/command mode ("scratch that") | ✅ | ✅ scratch that / send it / new line |
 | Self-learning dictionary (from edits) | ✅ | ❌ manual only |
 | Multilingual + auto-detect + translate | ✅ 100+ | ⚠️ Whisper is multilingual; not exposed |
 | Tone matching to context/recipient | ✅ | ⚠️ per-app style only |
@@ -42,14 +42,17 @@ functionality" and surpass it on the things that matter (privacy, depth).
 ## Gaps worth closing (prioritized)
 
 ### P0 — makes dictation feel premium
-1. **Streaming partial transcript.** Show words as you speak in the notch,
-   not just at release. WhisperKit's `AudioStreamTranscriber` or partial
-   decoding. The notch is already built to display it. Biggest perceived-
-   quality win.
-2. **Voice commands.** "new line", "scratch that", "delete last sentence",
-   "all caps", "send it". A `CommandRefiner` in RefineKit that runs before
-   insertion, plus a few editing actions via the existing inserter. This is
-   the feature people cite when they say a dictation tool "feels magic".
+1. ~~**Streaming partial transcript.**~~ **Done (2026-06-11).** A rolling
+   re-transcribe of the growing buffer shows live words in the notch while
+   recording; the final transcribe on release stays authoritative.
+2. ~~**Voice commands.**~~ **Partially done (2026-06-11).** Shipped: "scratch
+   that"/"never mind" (discard), "send it"/"press enter" (submit), "new
+   line"/"new paragraph" (breaks), via `VoiceCommand` in RefineKit. Still
+   open: "delete last sentence"/"all caps" (need to read+edit existing text
+   via AX, not just the current dictation).
+3. **Onboarding that teaches (P0 now).** A 20-second first run — hold right ⌘,
+   say hello, watch the notch — so the "is it even working?" problem can't
+   reach a paying user. The last premium-core gap before charging.
 
 ### P1 — makes it personal
 3. **Self-learning dictionary.** Watch the edit right after an insertion; if
