@@ -24,6 +24,28 @@ enum MurmurTheme {
     )
 }
 
+/// A subtle branded backdrop: the system base with two soft brand-tinted
+/// corner glows, so the app reads as a designed surface rather than flat
+/// stock dark mode. Adapts to light/dark automatically.
+struct MurmurBackground: View {
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.background)
+            RadialGradient(
+                colors: [MurmurTheme.accent.opacity(0.13), .clear],
+                center: UnitPoint(x: 0.92, y: -0.05),
+                startRadius: 0, endRadius: 640
+            )
+            RadialGradient(
+                colors: [MurmurTheme.accent2.opacity(0.10), .clear],
+                center: UnitPoint(x: 0.0, y: 1.05),
+                startRadius: 0, endRadius: 560
+            )
+        }
+        .ignoresSafeArea()
+    }
+}
+
 // MARK: - Reusable surfaces
 
 /// A soft, rounded card surface used throughout the app.

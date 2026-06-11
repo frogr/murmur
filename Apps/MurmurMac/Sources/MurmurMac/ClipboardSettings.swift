@@ -51,5 +51,6 @@ struct ClipboardSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
     }
 }

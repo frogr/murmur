@@ -119,6 +119,7 @@ struct GeneralSettingsView: View {
             LLMSettingsSection(model: llm)
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
         .onAppear {
             devices = AudioDeviceManager.inputDevices()
         }

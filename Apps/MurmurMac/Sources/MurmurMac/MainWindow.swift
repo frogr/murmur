@@ -130,10 +130,17 @@ struct MainView: View {
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
             }
+            .background(
+                LinearGradient(
+                    colors: [MurmurTheme.accent.opacity(0.08), MurmurTheme.accent2.opacity(0.03)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            )
             .navigationSplitViewColumnWidth(min: 188, ideal: 204, max: 240)
         } detail: {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(MurmurBackground())
         }
         .tint(MurmurTheme.accent)
         .frame(minWidth: 860, minHeight: 580)
@@ -289,6 +296,7 @@ struct HistoryView: View {
                     }
                 }
                 .listStyle(.inset)
+                .scrollContentBackground(.hidden)
             }
         }
         .navigationTitle("History")
@@ -537,6 +545,7 @@ struct StylesView: View {
             LLMSettingsSection(model: llm)
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
         .id(refreshToken)
         }
         .navigationTitle("Styles")
