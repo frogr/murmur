@@ -59,6 +59,12 @@ final class DictationController {
         hotkey.rearm()
     }
 
+    /// Applies the "Show floating mic" setting to the HUD (live).
+    func applyFloatingMic() {
+        let on = SettingsStore.shared.get(.showFloatingMic)
+        hud.configurePersistent(on) { [weak self] in self?.toggleDictation() }
+    }
+
     /// Double-click right ⌘ — starts hands-free dictation if idle, stops it if
     /// recording (same begin/end path as push-to-talk).
     func toggleDictation() {
@@ -80,6 +86,14 @@ final class DictationController {
         hotkey.onToggleDictation = { [weak self] in self?.toggleDictation() }
         hotkey.onToggleMeeting = { [weak self] in self?.onToggleMeeting?() }
         hotkey.start()
+
+        // The always-visible floating mic pill: click it to start/stop.
+        applyFloatingMic()
+        NotificationCenter.default.addObserver(
+            forName: .murmurFloatingMicChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyFloatingMic() }
+        }
 
         // Pre-warm the ASR model off the latency-critical path.
         Task.detached(priority: .utility) { [transcriber] in

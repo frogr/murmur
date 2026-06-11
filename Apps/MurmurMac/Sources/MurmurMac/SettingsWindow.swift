@@ -65,6 +65,7 @@ struct GeneralSettingsView: View {
     @State private var devices: [AudioInputDevice] = []
     @State private var selectedUID: String = SettingsStore.shared.get(.preferredInputDeviceUID)
     @State private var defaultMode: FormattingMode = SettingsStore.shared.get(.modePolicy).defaultMode
+    @State private var showFloatingMic: Bool = SettingsStore.shared.get(.showFloatingMic)
 
     var body: some View {
         Form {
@@ -89,7 +90,17 @@ struct GeneralSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 KeyboardShortcuts.Recorder("Extra shortcut:", name: .holdToDictate)
-                Text("Hold either one to dictate; release to insert.")
+                Text("Hold either one to dictate; release to insert. Double-click right ⌘ for hands-free; right ⌘ + M to record a meeting.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Show floating mic", isOn: $showFloatingMic)
+                    .onChange(of: showFloatingMic) { _, newValue in
+                        SettingsStore.shared.set(.showFloatingMic, to: newValue)
+                        NotificationCenter.default.post(name: .murmurFloatingMicChanged, object: nil)
+                    }
+                Text("An always-visible pill at the top of the screen — click it to start or stop dictating.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

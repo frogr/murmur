@@ -1,5 +1,17 @@
 import AppKit
+import MurmurCore
 import SwiftUI
+
+extension SettingKey where Value == Bool {
+    /// Show the always-visible floating mic pill you can click to dictate.
+    static let showFloatingMic = SettingKey<Bool>("showFloatingMic", default: true)
+}
+
+extension Notification.Name {
+    /// Posted when the "Show floating mic" setting changes, so the live HUD
+    /// can reconfigure without a relaunch.
+    static let murmurFloatingMicChanged = Notification.Name("murmurFloatingMicChanged")
+}
 
 /// Model behind the notch: a rolling window of audio levels, an elapsed
 /// timer, the live phase, and (once transcribed) the visible transcript plus
@@ -12,7 +24,7 @@ final class HUDModel: ObservableObject {
 
     @Published var levels: [Float] = Array(repeating: 0, count: HUDModel.barCount)
     @Published var elapsed: TimeInterval = 0
-    @Published var phase: Phase = .listening
+    @Published var phase: Phase = .idle
 
     /// The rule-cleaned transcript shown after transcription.
     @Published var transcript: String = ""
@@ -27,8 +39,12 @@ final class HUDModel: ObservableObject {
     var onUseAI: (() -> Void)?
     /// Dismiss the notch immediately (close button).
     var onDismiss: (() -> Void)?
+    /// Click the idle pill to start/stop dictation.
+    var onToggleStart: (() -> Void)?
 
     enum Phase: Equatable {
+        /// Always-visible resting state: a compact pill you click to dictate.
+        case idle
         case listening
         case transcribing
         /// Transcribed and inserted; text is on screen, AI may still arrive.
@@ -66,6 +82,8 @@ final class HUDController {
     private var autoHideTask: Task<Void, Never>?
     private var elapsedTimer: Timer?
     private var recordingStart: Date?
+    /// When on, the notch never fully hides — it rests as a clickable pill.
+    private(set) var persistent = false
 
     init() {
         panel = NSPanel(
@@ -137,8 +155,41 @@ final class HUDController {
     func hide() {
         cancelAutoHide()
         stopElapsedTimer()
-        panel.ignoresMouseEvents = true
-        panel.orderOut(nil)
+        if persistent {
+            // Rest as the clickable idle pill instead of disappearing.
+            showIdle()
+        } else {
+            panel.ignoresMouseEvents = true
+            panel.orderOut(nil)
+        }
+    }
+
+    /// Enables/disables the always-visible floating pill. When enabled, clicking
+    /// the pill calls `onToggle` to start/stop dictation.
+    func configurePersistent(_ enabled: Bool, onToggle: @escaping () -> Void) {
+        persistent = enabled
+        model.onToggleStart = onToggle
+        if enabled {
+            if model.phase == .idle || model.phase == .listening { showIdle() }
+        } else if model.phase == .idle {
+            panel.ignoresMouseEvents = true
+            panel.orderOut(nil)
+        }
+    }
+
+    /// The resting pill: a compact, clickable mic.
+    func showIdle() {
+        guard persistent else {
+            panel.ignoresMouseEvents = true
+            panel.orderOut(nil)
+            return
+        }
+        cancelAutoHide()
+        stopElapsedTimer()
+        model.phase = .idle
+        panel.ignoresMouseEvents = false
+        layout()
+        panel.orderFrontRegardless()
     }
 
     func push(level: Float) {
@@ -151,8 +202,13 @@ final class HUDController {
     private func layout() {
         guard let host = panel.contentView else { return }
         let fitting = host.fittingSize
-        let width: CGFloat = model.phase == .result ? max(360, fitting.width) : 300
-        let height = max(54, fitting.height)
+        let width: CGFloat
+        switch model.phase {
+        case .result: width = max(360, fitting.width)
+        case .idle: width = 168
+        default: width = 300
+        }
+        let height = model.phase == .idle ? 46 : max(54, fitting.height)
         guard let screen = NSScreen.main else {
             panel.setContentSize(NSSize(width: width, height: height))
             return
@@ -205,6 +261,8 @@ struct NotchView: View {
     var body: some View {
         Group {
             switch model.phase {
+            case .idle:
+                idle
             case .listening:
                 listening
             case .transcribing:
@@ -215,6 +273,10 @@ struct NotchView: View {
         }
         .frame(maxWidth: .infinity)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: model.phase)
+    }
+
+    private var idle: some View {
+        IdlePill { model.onToggleStart?() }
     }
 
     private var listening: some View {
@@ -330,5 +392,52 @@ struct WaveformView: View {
         }
         .animation(.linear(duration: 0.05), value: levels)
         .frame(height: 32)
+    }
+}
+
+/// The always-visible resting pill: click to start dictating.
+struct IdlePill: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    private let bars: [CGFloat] = [8, 14, 20, 12, 16]
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                ZStack {
+                    Circle()
+                        .fill(MurmurTheme.brandGradient)
+                        .frame(width: 26, height: 26)
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                if hovering {
+                    Text("Click to talk")
+                        .font(.system(.callout, design: .rounded).weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .transition(.opacity)
+                } else {
+                    HStack(spacing: 3) {
+                        ForEach(bars.indices, id: \.self) { i in
+                            Capsule()
+                                .fill(MurmurTheme.accent.opacity(0.85))
+                                .frame(width: 3, height: bars[i])
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 40)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(MurmurTheme.accent.opacity(hovering ? 0.65 : 0.3), lineWidth: 1))
+            .shadow(color: MurmurTheme.accent.opacity(hovering ? 0.4 : 0.2), radius: hovering ? 12 : 7, y: 3)
+            .scaleEffect(hovering ? 1.05 : 1)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
+        .padding(6)
     }
 }
