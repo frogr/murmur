@@ -144,11 +144,13 @@ private struct LiveRecordingView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     if recorder.state == .recording {
-                        Circle().fill(.red).frame(width: 9, height: 9)
+                        RecordingDot()
                         Text("Recording")
                             .font(.callout.weight(.semibold))
-                        WaveformView(levels: Array(repeating: recorder.level, count: 20))
-                            .frame(maxWidth: 160)
+                        // The same live rolling waveform as the notch — the
+                        // card visibly hears the room from second one.
+                        WaveformView(levels: recorder.levels, gradient: true)
+                            .frame(maxWidth: 240)
                     } else {
                         ProgressView().controlSize(.small)
                         // The full-quality pass reports its step so a long

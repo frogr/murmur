@@ -30,6 +30,9 @@ final class MeetingRecorder: ObservableObject {
     @Published private(set) var liveTurns: [SpeakerTurn] = []
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var level: Float = 0
+    /// Rolling per-tick levels driving the live waveform (same shape the
+    /// notch uses), so the recording card visibly reacts to the voice.
+    @Published private(set) var levels: [Float] = Array(repeating: 0, count: 28)
     @Published var errorMessage: String?
     /// What's being captured this session (mic only vs. mic + system audio).
     @Published private(set) var captureNote: String?
@@ -59,10 +62,13 @@ final class MeetingRecorder: ObservableObject {
     private let dictionaryStore = PersonalDictionaryStore()
     private var dictionary: DictionaryRefiner?
 
-    /// How often to run a live transcription pass.
-    private static let liveChunkSeconds: Double = 10
+    /// How often to run a live transcription pass. Short: the first words
+    /// appearing within ~5s is what makes recording feel alive (the saved
+    /// transcript is rebuilt from full audio anyway, so smaller live chunks
+    /// cost nothing permanent).
+    private static let liveChunkSeconds: Double = 4
     /// Don't transcribe a live chunk below this much audio.
-    private static let minLiveChunkSeconds: Double = 8
+    private static let minLiveChunkSeconds: Double = 3
     private static let sampleRate = AudioCapture.targetSampleRate
     /// Reference is biased this far early so the true delay is always
     /// positive (the sample-count alignment has error in both directions).
@@ -82,6 +88,7 @@ final class MeetingRecorder: ObservableObject {
     private var startedAt = Date()
     private var tickTimer: Timer?
     private var elapsedTimer: Timer?
+    private var levelPump: Timer?
     private var transcribing = false
 
     init(
@@ -112,6 +119,7 @@ final class MeetingRecorder: ObservableObject {
         }
         events = []
         liveTurns = []
+        levels = Array(repeating: 0, count: 28)
         micCursor = 0
         sysCursor = 0
         sysStartOffset = 0
@@ -210,6 +218,16 @@ final class MeetingRecorder: ObservableObject {
                 self.elapsed = Date().timeIntervalSince(self.startedAt)
             }
         }
+        // ~17 Hz: scroll the captured level into the rolling waveform, then
+        // decay so bars fall back between words instead of latching at max.
+        levelPump = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.state == .recording else { return }
+                self.levels.removeFirst()
+                self.levels.append(self.level)
+                self.level *= 0.55
+            }
+        }
         tickTimer = Timer.scheduledTimer(withTimeInterval: Self.liveChunkSeconds, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.livePass() }
         }
@@ -218,6 +236,7 @@ final class MeetingRecorder: ObservableObject {
     private func stopTimers() {
         elapsedTimer?.invalidate(); elapsedTimer = nil
         tickTimer?.invalidate(); tickTimer = nil
+        levelPump?.invalidate(); levelPump = nil
     }
 
     /// One live pass: consume new audio from each channel independently.
