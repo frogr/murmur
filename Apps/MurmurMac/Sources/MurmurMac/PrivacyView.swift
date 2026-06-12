@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -8,6 +9,7 @@ final class PrivacyModel: ObservableObject {
     struct Location: Identifiable {
         let id = UUID()
         let label: String
+        let url: URL
         let path: String
         let exists: Bool
         let detail: String
@@ -30,6 +32,7 @@ final class PrivacyModel: ObservableObject {
         func loc(_ label: String, _ url: URL, _ detail: String) -> Location {
             Location(
                 label: label,
+                url: url,
                 path: url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"),
                 exists: fm.fileExists(atPath: url.path),
                 detail: detail
@@ -60,110 +63,142 @@ struct PrivacyView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                PageHeader(icon: "lock.shield.fill", title: "Privacy", subtitle: "Your voice and words stay on this Mac.")
+                PageHeader(icon: "lock.shield.fill", title: "Privacy", subtitle: "The receipts, not the promises.")
 
-                hero
-
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 14)], spacing: 14) {
-                    ForEach(guarantees, id: \.title) { g in
-                        guaranteeCard(g)
-                    }
-                }
-
+                statement
+                guaranteesCard
                 exception
                 verify
             }
             .padding(24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: 820, alignment: .leading)
         }
         .navigationTitle("Privacy")
         .onAppear { model.refresh() }
     }
 
-    private var hero: some View {
-        HStack(spacing: 18) {
-            Image(systemName: "lock.shield.fill")
-                .font(.system(size: 44, weight: .semibold))
-                .foregroundStyle(.white)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("100% on-device")
-                    .font(.system(.title, design: .rounded).weight(.bold))
-                    .foregroundStyle(.white)
-                Text("No cloud. No accounts. No API keys. Your audio is transcribed and cleaned up entirely on your own machine.")
-                    .font(.callout)
-                    .foregroundStyle(.white.opacity(0.9))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
+    /// The claim as a typographic statement, not a marketing banner.
+    private var statement: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            (Text("Nothing you say ")
+                + Text("leaves this Mac").foregroundStyle(MurmurTheme.accent)
+                + Text("."))
+                .font(.system(size: 30, weight: .bold, design: .rounded))
+            Text("Transcription, cleanup, and meeting notes all run on your own machine. No cloud, no accounts, no API keys.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(22)
-        .background(MurmurTheme.brandGradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        .padding(.vertical, 4)
     }
 
-    private func guaranteeCard(_ g: (icon: String, title: String, detail: String)) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: g.icon)
-                .font(.title3)
-                .foregroundStyle(MurmurTheme.accent)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(g.title).font(.callout.weight(.semibold))
-                Text(g.detail).font(.caption).foregroundStyle(.secondary)
+    private var guaranteesCard: some View {
+        MurmurCard {
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 22), GridItem(.flexible())],
+                alignment: .leading, spacing: 18
+            ) {
+                ForEach(guarantees, id: \.title) { g in
+                    HStack(alignment: .top, spacing: 11) {
+                        Image(systemName: g.icon)
+                            .font(.callout)
+                            .foregroundStyle(MurmurTheme.accent)
+                            .frame(width: 22, alignment: .center)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(g.title).font(.callout.weight(.semibold))
+                            Text(g.detail).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
             }
-            Spacer(minLength: 0)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MurmurTheme.surface))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MurmurTheme.hairline, lineWidth: 1))
     }
 
     private var exception: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label("The one and only network use", systemImage: "arrow.down.circle")
-                .font(.headline)
-            Text("Downloading the speech and AI models — which you trigger yourself in Settings, once. The models come from Hugging Face. After that, Murmur never needs the network again, and nothing you say or type is ever uploaded.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        MurmurCard(padding: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("The one and only network use", systemImage: "arrow.down.circle")
+                    .font(.headline)
+                Text("Downloading the speech and AI models — which you trigger yourself in Settings, once. The models come from Hugging Face. After that, Murmur never needs the network again, and nothing you say or type is ever uploaded.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MurmurTheme.surface))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MurmurTheme.hairline, lineWidth: 1))
     }
 
     private var verify: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Verify it yourself", systemImage: "checkmark.seal")
-                .font(.headline)
-            Text("Don't take our word for it. Everything Murmur uses is a local file you can open:")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+        MurmurCard(padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("Verify it yourself", systemImage: "checkmark.seal")
+                    .font(.headline)
+                Text("Don't take our word for it. Everything Murmur uses is a local file — click one to see it in Finder:")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
 
-            ForEach(model.locations) { loc in
-                HStack(spacing: 10) {
-                    Image(systemName: loc.exists ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(loc.exists ? .green : .secondary)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(loc.label).font(.callout.weight(.medium))
-                        Text(loc.path).font(.caption.monospaced()).foregroundStyle(.secondary)
-                        Text(loc.detail).font(.caption2).foregroundStyle(.secondary)
-                    }
-                    Spacer()
+                ForEach(model.locations) { loc in
+                    LocationRow(location: loc)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Want proof there's no traffic? Watch it live while you dictate:")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("nettop -p $(pgrep Murmur)")
+                        .font(.caption.monospaced())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(.primary.opacity(0.06))
+                        )
+                }
+                .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// One verifiable file location: click to reveal it in Finder.
+private struct LocationRow: View {
+    let location: PrivacyModel.Location
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            guard location.exists else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([location.url])
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: location.exists ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(location.exists ? AnyShapeStyle(MurmurTheme.accent) : AnyShapeStyle(.secondary))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(location.label).font(.callout.weight(.medium))
+                    Text(location.path).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text(location.detail).font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if hovering, location.exists {
+                    Text("Reveal in Finder")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "arrow.up.forward.square")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
-
-            Text("Want proof there's no traffic? Run `nettop -p $(pgrep Murmur)` in Terminal, or watch Murmur in Little Snitch — you'll see no connections while you dictate.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 4)
-                .fixedSize(horizontal: false, vertical: true)
+            .padding(8)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(.primary.opacity(hovering && location.exists ? 0.05 : 0))
+            )
+            .contentShape(Rectangle())
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MurmurTheme.surface))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MurmurTheme.hairline, lineWidth: 1))
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeInOut(duration: 0.12), value: hovering)
     }
 }

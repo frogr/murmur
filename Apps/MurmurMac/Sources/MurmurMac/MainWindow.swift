@@ -511,39 +511,44 @@ struct StatsView: View {
                 }
 
                 MurmurCard {
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(streakTitle)
-                                .font(.system(size: 24, weight: .bold, design: .rounded))
-                            Spacer()
-                            StatLabel(text: "Longest streak | \(stats.longestStreak) days")
+                    HStack(alignment: .top, spacing: 20) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(stats.streak)")
+                                .font(.system(size: 46, weight: .bold, design: .rounded))
+                                .foregroundStyle(MurmurTheme.accent)
+                                .contentTransition(.numericText())
+                            StatLabel(text: stats.streak == 1 ? "Day streak" : "Day streak")
+                            Text("Longest · \(stats.longestStreak) \(stats.longestStreak == 1 ? "day" : "days")")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 4)
                         }
-                        ActivityHeatmap(perDay: stats.perDay)
-                        HStack(spacing: 6) {
-                            Spacer()
-                            StatLabel(text: "More")
-                            ForEach([1, 2, 4, 0], id: \.self) { level in
-                                RoundedRectangle(cornerRadius: 2.5)
-                                    .fill(ActivityHeatmap.color(for: level))
-                                    .frame(width: 10, height: 10)
+                        .frame(width: 104, alignment: .leading)
+                        Divider()
+                        VStack(alignment: .leading, spacing: 10) {
+                            ActivityHeatmap(perDay: stats.perDay)
+                            HStack(spacing: 5) {
+                                StatLabel(text: "Less")
+                                ForEach([0, 1, 2, 4], id: \.self) { level in
+                                    RoundedRectangle(cornerRadius: 2.5)
+                                        .fill(ActivityHeatmap.color(for: level))
+                                        .frame(width: 9, height: 9)
+                                }
+                                StatLabel(text: "More")
                             }
-                            StatLabel(text: "Less")
                         }
+                        Spacer(minLength: 0)
                     }
                 }
             }
             .padding(24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: 880, alignment: .leading)
         }
         .navigationTitle("Stats")
         .onAppear(perform: compute)
         .onReceive(NotificationCenter.default.publisher(for: .murmurClipsChanged)) { _ in
             compute()
         }
-    }
-
-    private var streakTitle: String {
-        stats.streak == 1 ? "1 day streak" : "\(stats.streak) day streak"
     }
 
     /// The fun, human equivalence — a college essay is ~650 words.
@@ -604,26 +609,44 @@ struct StatsView: View {
     }
 }
 
-/// GitHub-style activity grid: one column per week, one cell per day,
-/// intensity = dictations that day.
+/// GitHub-style activity grid: one column per calendar week (Mon–Sun rows),
+/// fixed square cells, intensity = dictations that day. Days after today
+/// render empty so the last column doesn't lie.
 private struct ActivityHeatmap: View {
     let perDay: [Date: Int]
-    private static let weeks = 20
+    private static let weeks = 26
+    private static let cell: CGFloat = 13
+    private static let gap: CGFloat = 3.5
 
     var body: some View {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
-        HStack(alignment: .top, spacing: 3) {
-            ForEach(0..<Self.weeks, id: \.self) { week in
-                VStack(spacing: 3) {
-                    ForEach(0..<7, id: \.self) { dayRow in
-                        let daysAgo = (Self.weeks - 1 - week) * 7 + (6 - dayRow)
-                        let day = calendar.date(byAdding: .day, value: -daysAgo, to: today)!
-                        RoundedRectangle(cornerRadius: 2.5)
-                            .fill(Self.color(for: perDay[day] ?? 0))
-                            .frame(height: 12)
-                            .frame(maxWidth: .infinity)
-                            .help(dayHelp(day, count: perDay[day] ?? 0))
+        // Monday = row 0 … Sunday = row 6, like GitHub.
+        let todayRow = (calendar.component(.weekday, from: today) + 5) % 7
+        HStack(alignment: .top, spacing: 7) {
+            VStack(spacing: Self.gap) {
+                ForEach(0..<7, id: \.self) { row in
+                    Text(["M", "", "W", "", "F", "", ""][row])
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 9, height: Self.cell)
+                }
+            }
+            HStack(alignment: .top, spacing: Self.gap) {
+                ForEach(0..<Self.weeks, id: \.self) { week in
+                    VStack(spacing: Self.gap) {
+                        ForEach(0..<7, id: \.self) { dayRow in
+                            let daysAgo = (Self.weeks - 1 - week) * 7 + (todayRow - dayRow)
+                            if daysAgo < 0 {
+                                Color.clear.frame(width: Self.cell, height: Self.cell)
+                            } else {
+                                let day = calendar.date(byAdding: .day, value: -daysAgo, to: today)!
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(Self.color(for: perDay[day] ?? 0))
+                                    .frame(width: Self.cell, height: Self.cell)
+                                    .help(dayHelp(day, count: perDay[day] ?? 0))
+                            }
+                        }
                     }
                 }
             }
