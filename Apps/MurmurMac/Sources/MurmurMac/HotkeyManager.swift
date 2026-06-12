@@ -6,9 +6,10 @@ import MurmurCore
 extension KeyboardShortcuts.Name {
     /// Optional user-customizable hold-to-talk combo (alternative to right ⌘).
     static let holdToDictate = Self("holdToDictate")
-    /// Clipboard history panel (PRD default ⌘⇧V).
+    /// Clipboard history panel. ⌥⌘V — NOT the PRD’s ⌘⇧V, which collides with
+    /// "paste without formatting" in most editors and was stealing it.
     static let clipboardPanel = Self(
-        "clipboardPanel", default: .init(.v, modifiers: [.command, .shift])
+        "clipboardPanel", default: .init(.v, modifiers: [.command, .option])
     )
 }
 

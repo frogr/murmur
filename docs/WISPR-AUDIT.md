@@ -35,7 +35,7 @@ functionality" and surpass it on the things that matter (privacy, depth).
    single biggest differentiator and the headline of the Privacy page.
 2. **Meeting mode.** Long-form capture of *system audio + mic* (Zoom, Meet,
    YouTube) with an on-device summary and action items. Wispr doesn't do this.
-3. **Clipboard history.** A full Paste-style manager (⌘⇧V), which Wispr
+3. **Clipboard history.** A full Paste-style manager (⌥⌘V), which Wispr
    doesn't bundle — Murmur is two products in one.
 4. **No subscription pressure.** On-device means no per-seat cloud cost.
 

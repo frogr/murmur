@@ -165,13 +165,13 @@ available.
 ## M10 — clipboard panel (and M9 capture)
 
 - [ ] Copy text in Safari, an image in Preview, a file in Finder, and a
-      URL — each appears in the panel (⌘⇧V) with the right icon: source
+      URL — each appears in the panel (⌥⌘V) with the right icon: source
       app icon, link glyph, doc glyph, image thumbnail preview.
 - [ ] Copy a password from a password manager (1Password/Keychain) —
       it must NOT appear in history (concealed-type exclusion).
 - [ ] Copy the same text twice with other copies in between — it appears
       once, bumped to the top.
-- [ ] ⌘⇧V opens the panel without stealing focus from the current app
+- [ ] ⌥⌘V opens the panel without stealing focus from the current app
       (its window stays key-looking); ⎋ closes it.
 - [ ] Type to search; list filters live; ↑↓ moves the highlight, wraps
       around; ⏎ pastes the highlighted item into the previous app at the
@@ -185,14 +185,14 @@ available.
 
 ## M11 — transcripts in history
 
-- [ ] Dictate something; open ⌘⇧V — the transcript is in history with the
+- [ ] Dictate something; open ⌥⌘V — the transcript is in history with the
       Murmur icon as source (saved once, not double-captured by the
       insertion paste).
 - [ ] Settings → Clipboard → "Save dictation transcripts to history" off:
       new dictations stop appearing in history; copies still captured.
 
 **GATE 3 (PRD):** copy 5 things, then paste the 3rd from the panel
-without touching the mouse (⌘⇧V → ↓↓ → ⏎).
+without touching the mouse (⌥⌘V → ↓↓ → ⏎).
 
 ## Quality bar — leak check (audio pipeline)
 

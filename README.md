@@ -5,7 +5,7 @@ replacement for Wispr Flow and Paste.
 
 - **Dictation anywhere.** Hold **right ⌘**, speak, release: refined text
   appears at your cursor in whatever app is frontmost.
-- **Clipboard history.** **⌘⇧V** opens a searchable panel of everything
+- **Clipboard history.** **⌥⌘V** opens a searchable panel of everything
   you've copied; Enter pastes without touching the mouse.
 - **Fully on-device.** Whisper ASR, an optional local LLM for cleanup,
   SQLite history. No cloud, no API keys, no accounts.
