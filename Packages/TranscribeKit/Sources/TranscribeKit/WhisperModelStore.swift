@@ -68,6 +68,16 @@ public enum WhisperModelCatalog {
             .appendingPathComponent(variantName, isDirectory: true)
     }
 
+    /// The most accurate variant already on disk (the catalog is ordered
+    /// fastest → most accurate). Offline work like the meeting final pass
+    /// uses this: it costs no download and no live latency, only some
+    /// processing time after the recording stops.
+    public static func bestDownloadedVariant(appSupport: URL? = nil) -> String? {
+        recommendedVariants.reversed()
+            .first { isDownloaded($0.name, appSupport: appSupport) }?
+            .name
+    }
+
     /// A variant counts as downloaded when its folder contains CoreML bundles.
     public static func isDownloaded(_ variantName: String, appSupport: URL? = nil) -> Bool {
         let folder = folder(for: variantName, appSupport: appSupport)

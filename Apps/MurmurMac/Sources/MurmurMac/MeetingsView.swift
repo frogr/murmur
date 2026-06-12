@@ -33,6 +33,14 @@ struct MeetingsView: View {
                     .padding(.bottom, 12)
             }
 
+            if let tip = modelTip {
+                Label(tip, systemImage: "wand.and.stars")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 12)
+            }
+
             Divider()
 
             if store.meetings.isEmpty && recorder.state == .idle {
@@ -78,6 +86,16 @@ struct MeetingsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+    }
+
+    /// The final transcript is rebuilt with the best model on disk; until the
+    /// top model is downloaded, point at the one-time upgrade that most
+    /// improves call audio (compressed voices, music beds).
+    private var modelTip: String? {
+        guard let best = WhisperModelCatalog.recommendedVariants.last,
+              !WhisperModelCatalog.isDownloaded(best.name) else { return nil }
+        let name = best.displayName.components(separatedBy: " —").first ?? best.name
+        return "Sharper call transcripts: download \(name) in Settings → Transcription model — meetings automatically use the best model on this Mac."
     }
 
     private var recordButton: some View {

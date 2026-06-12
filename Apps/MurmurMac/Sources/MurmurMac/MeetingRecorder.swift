@@ -278,8 +278,10 @@ final class MeetingRecorder: ObservableObject {
     /// correlates with the reference — the speakers' audio, not the user.
     private func transcribeTurns(
         of samples: [Float], speaker: String, baseTime: TimeInterval,
-        echoCheck: (preEC: [Float], reference: [Float], delay: Int?)? = nil
+        echoCheck: (preEC: [Float], reference: [Float], delay: Int?)? = nil,
+        using transcriberOverride: WhisperKitTranscriber? = nil
     ) async -> [SpeakerTurn] {
+        let transcriber = transcriberOverride ?? self.transcriber
         let sr = Self.sampleRate
         var turns: [SpeakerTurn] = []
         // Decode voiced regions only. A decode window that *starts* with
@@ -350,6 +352,17 @@ final class MeetingRecorder: ObservableObject {
         let sr = Self.sampleRate
         var finalEvents: [SpeakerTurn] = []
 
+        // This pass is offline — spend accuracy, not latency. Call audio in
+        // particular (compressed voices, music beds, ads) is where the small
+        // live model garbles; the best model on disk handles it markedly
+        // better, and it only costs seconds after the recording stops.
+        var finalTranscriber: WhisperKitTranscriber?
+        if let best = WhisperModelCatalog.bestDownloadedVariant(),
+           best != SettingsStore.shared.get(.selectedWhisperModel) {
+            log.info("final pass using \(best, privacy: .public)")
+            finalTranscriber = WhisperKitTranscriber(variant: best)
+        }
+
         processingStep = "Transcribing your mic…"
         if micFull.count > Int(sr / 2) {
             let (cleaned, delay) = await echoCancelFull(mic: micFull, sys: sysFull)
@@ -360,7 +373,8 @@ final class MeetingRecorder: ObservableObject {
                     : biasedReference(from: sysFull, micStart: 0, count: micFull.count)
                 finalEvents += await transcribeTurns(
                     of: gated, speaker: "Me", baseTime: 0,
-                    echoCheck: reference.isEmpty ? nil : (micFull, reference, delay)
+                    echoCheck: reference.isEmpty ? nil : (micFull, reference, delay),
+                    using: finalTranscriber
                 )
             }
         }
@@ -370,7 +384,8 @@ final class MeetingRecorder: ObservableObject {
            VoiceActivityGate.containsVoice(sysFull, sampleRate: sr) {
             finalEvents += await transcribeTurns(
                 of: sysFull, speaker: "Them",
-                baseTime: TimeInterval(sysStartOffset) / sr
+                baseTime: TimeInterval(sysStartOffset) / sr,
+                using: finalTranscriber
             )
         }
 

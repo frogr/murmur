@@ -27,6 +27,26 @@ struct WhisperModelCatalogTests {
         #expect(!WhisperModelCatalog.isDownloaded("openai_whisper-base.en", appSupport: root))
     }
 
+    @Test func bestDownloadedVariantPrefersMostAccurate() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("murmur-models-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        #expect(WhisperModelCatalog.bestDownloadedVariant(appSupport: root) == nil)
+
+        for variant in ["openai_whisper-tiny.en", "openai_whisper-small.en"] {
+            try FileManager.default.createDirectory(
+                at: WhisperModelCatalog.folder(for: variant, appSupport: root)
+                    .appendingPathComponent("AudioEncoder.mlmodelc"),
+                withIntermediateDirectories: true
+            )
+        }
+        #expect(
+            WhisperModelCatalog.bestDownloadedVariant(appSupport: root)
+                == "openai_whisper-small.en"
+        )
+    }
+
     @Test func downloadedWhenFolderHasCompiledModels() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("murmur-models-\(UUID().uuidString)")
