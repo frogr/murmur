@@ -2,6 +2,24 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-11 — FluidAudio for meeting ASR (Parakeet) and ML diarization
+
+Meetings now prefer two FluidAudio (Apache-2.0, Swift/CoreML) engines in
+the final pass, both behind graceful fallbacks:
+
+- **ASR**: Parakeet TDT v3 — conversational-tuned, lower English WER than
+  Whisper large-v3 on call audio (6.32% vs 7.44% Open ASR Leaderboard),
+  ~10x faster, no repetition loops on music beds. Explicit ~1 GB download
+  in Settings → Meeting engine; until then the best downloaded Whisper is
+  used. Dictation stays on Whisper (prompt-biased custom vocabulary).
+  Exposed through a new `SegmentTranscriber` protocol both engines adopt.
+- **Diarization**: the pyannote community-1 CoreML pipeline
+  (OfflineDiarizerManager, ~10.6% DER AMI-SDM) labels "Them" turns by
+  majority overlap with its spans; the DSP fingerprint clusterer remains
+  the fallback when models aren't available (e.g. first use offline).
+  Offline-only by design — streaming diarization is 2-4x worse everywhere,
+  and the final pass already rebuilds the transcript.
+
 ## 2026-06-11 — Meetings use the OS echo canceller; dictation stays raw
 
 Research (docs/MEETING-QUALITY-PLAN.md) showed production meeting apps

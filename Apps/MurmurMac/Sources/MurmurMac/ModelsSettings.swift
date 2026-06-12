@@ -96,5 +96,64 @@ struct ModelsSettingsSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+        Section("Meeting engine") {
+            ParakeetRow()
+        }
+    }
+}
+
+/// Download row for the meeting-mode ASR (Parakeet TDT v3 via FluidAudio).
+/// Meetings automatically use it for the full-quality pass once downloaded;
+/// dictation stays on the Whisper model above.
+private struct ParakeetRow: View {
+    @State private var downloaded = ParakeetTranscriber.isDownloaded
+    @State private var progress: Double?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Parakeet v3 — best for meetings")
+                Text("~1 GB · conversational speech specialist; meetings use it automatically once downloaded")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let progress {
+                ProgressView(value: progress)
+                    .frame(width: 90)
+                Text("\(Int(progress * 100))%")
+                    .font(.caption.monospacedDigit())
+                    .frame(width: 36, alignment: .trailing)
+            } else if downloaded {
+                Label("Active for meetings", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .labelStyle(.titleAndIcon)
+            } else {
+                Button("Download") { download() }
+            }
+        }
+        if let errorMessage {
+            Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .font(.caption)
+        }
+    }
+
+    private func download() {
+        guard progress == nil else { return }
+        progress = 0
+        errorMessage = nil
+        Task {
+            do {
+                try await ParakeetTranscriber.download { fraction in
+                    Task { @MainActor in progress = fraction }
+                }
+            } catch {
+                errorMessage = "Download failed: \(error.localizedDescription)"
+            }
+            progress = nil
+            downloaded = ParakeetTranscriber.isDownloaded
+        }
     }
 }

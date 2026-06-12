@@ -38,6 +38,13 @@ public protocol Transcriber: Sendable {
     func transcribe(samples: [Float], sampleRate: Double) async throws -> TranscriptionResult
 }
 
+/// Timestamp-aware engines (meeting mode): decode into time-offset
+/// segments. Both Whisper and Parakeet conform, so the meeting pipeline
+/// can pick the best engine per pass.
+public protocol SegmentTranscriber: Transcriber {
+    func transcribeSegments(samples: [Float], sampleRate: Double) async throws -> [SpeechSegment]
+}
+
 public enum TranscriberError: Error, Equatable {
     case modelNotDownloaded
     case notAuthorized

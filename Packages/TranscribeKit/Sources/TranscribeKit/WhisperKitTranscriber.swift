@@ -5,7 +5,7 @@ import WhisperKit
 
 /// WhisperKit-backed ASR. Owns model download + a lazily loaded pipeline for
 /// the variant selected in settings.
-public actor WhisperKitTranscriber: Transcriber {
+public actor WhisperKitTranscriber: SegmentTranscriber {
     private var pipeline: WhisperKit?
     private var loadedVariant: String?
     private let settings: SettingsStore

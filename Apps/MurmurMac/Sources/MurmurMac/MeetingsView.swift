@@ -90,14 +90,12 @@ struct MeetingsView: View {
         }
     }
 
-    /// The final transcript is rebuilt with the best model on disk; until the
-    /// top model is downloaded, point at the one-time upgrade that most
-    /// improves call audio (compressed voices, music beds).
+    /// The final transcript is rebuilt with the best engine on disk; until
+    /// the conversational model is downloaded, point at the one-time
+    /// upgrade that most improves call audio (compressed voices, music).
     private var modelTip: String? {
-        guard let best = WhisperModelCatalog.recommendedVariants.last,
-              !WhisperModelCatalog.isDownloaded(best.name) else { return nil }
-        let name = best.displayName.components(separatedBy: " —").first ?? best.name
-        return "Sharper call transcripts: download \(name) in Settings → Transcription model — meetings automatically use the best model on this Mac."
+        guard !ParakeetTranscriber.isDownloaded else { return nil }
+        return "Sharper call transcripts: download the Parakeet meeting engine in Settings → Meeting engine — meetings use it automatically once it's on this Mac."
     }
 
     private var recordButton: some View {

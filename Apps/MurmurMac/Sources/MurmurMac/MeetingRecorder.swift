@@ -46,6 +46,11 @@ final class MeetingRecorder: ObservableObject {
     /// whole meeting instead of re-learning the room every 10 s.
     private var echoStream: EchoCancellerStream?
     private let transcriber: WhisperKitTranscriber
+    /// Conversational ASR for the final pass (used when downloaded); kept
+    /// warm across meetings.
+    private let parakeet = ParakeetTranscriber()
+    /// ML speaker separation for the final pass; DSP fingerprints fallback.
+    private let diarizer = MeetingDiarizer()
     private let engineProvider: () async -> (any LLMEngine)?
     private let store: MeetingStore
     private let log = Log.logger(category: "Meetings")
@@ -286,9 +291,9 @@ final class MeetingRecorder: ObservableObject {
     private func transcribeTurns(
         of samples: [Float], speaker: String, baseTime: TimeInterval,
         echoCheck: (preEC: [Float], reference: [Float], delay: Int?)? = nil,
-        using transcriberOverride: WhisperKitTranscriber? = nil
+        using transcriberOverride: (any SegmentTranscriber)? = nil
     ) async -> [SpeakerTurn] {
-        let transcriber = transcriberOverride ?? self.transcriber
+        let transcriber: any SegmentTranscriber = transcriberOverride ?? self.transcriber
         let sr = Self.sampleRate
         var turns: [SpeakerTurn] = []
         // Decode voiced regions only. A decode window that *starts* with
@@ -363,12 +368,16 @@ final class MeetingRecorder: ObservableObject {
         var finalEvents: [SpeakerTurn] = []
 
         // This pass is offline — spend accuracy, not latency. Call audio in
-        // particular (compressed voices, music beds, ads) is where the small
-        // live model garbles; the best model on disk handles it markedly
-        // better, and it only costs seconds after the recording stops.
-        var finalTranscriber: WhisperKitTranscriber?
-        if let best = WhisperModelCatalog.bestDownloadedVariant(),
-           best != SettingsStore.shared.get(.selectedWhisperModel) {
+        // particular (compressed voices, music beds, ads) is where Whisper
+        // garbles; Parakeet is conversational-tuned and beats it there, so
+        // it's preferred whenever downloaded. Otherwise the best Whisper on
+        // disk beats the fast live model.
+        var finalTranscriber: (any SegmentTranscriber)?
+        if ParakeetTranscriber.isDownloaded {
+            log.info("final pass using parakeet tdt v3")
+            finalTranscriber = parakeet
+        } else if let best = WhisperModelCatalog.bestDownloadedVariant(),
+                  best != SettingsStore.shared.get(.selectedWhisperModel) {
             log.info("final pass using \(best, privacy: .public)")
             finalTranscriber = WhisperKitTranscriber(variant: best)
         }
@@ -408,7 +417,8 @@ final class MeetingRecorder: ObservableObject {
 
         var cleaned = SpeakerTurn.dropEchoDuplicates(finalEvents)
         cleaned = SpeakerTurn.trimEchoPrefixes(cleaned)
-        cleaned = diarizeThem(cleaned, sys: sysFull)
+        processingStep = "Separating speakers…"
+        cleaned = await diarizeThem(cleaned, sys: sysFull)
         let turns = SpeakerTurn.interleave(cleaned)
         liveTurns = turns
         let transcript = SpeakerTurn.renderTranscript(turns)
@@ -444,17 +454,71 @@ final class MeetingRecorder: ObservableObject {
         log.info("meeting saved: \(meeting.wordCount, privacy: .public) words, \(turns.count, privacy: .public) turns")
     }
 
-    /// Splits "Them" into "Them 1" / "Them 2"… when the remote voices are
-    /// clearly distinct — on-device voice fingerprints (MFCC statistics on
-    /// the clean system channel), conservatively clustered. When voices
-    /// aren't clearly separable everything stays a single "Them", so this
-    /// can never make a transcript worse. Turns too short to fingerprint
-    /// inherit the label of the nearest fingerprinted turn in time.
-    private func diarizeThem(_ events: [SpeakerTurn], sys sysFull: [Float]) -> [SpeakerTurn] {
-        let sr = Self.sampleRate
-        let sysBase = TimeInterval(sysStartOffset) / sr
+    /// Splits "Them" into "Them 1" / "Them 2"… ML diarization (pyannote-
+    /// class CoreML via FluidAudio) labels turns by majority overlap with
+    /// its who-spoke-when spans; if the models are unavailable (e.g. first
+    /// use offline), the DSP fingerprint clusterer takes over. Either way a
+    /// single detected voice stays plain "Them" — this can never make a
+    /// transcript worse.
+    private func diarizeThem(_ events: [SpeakerTurn], sys sysFull: [Float]) async -> [SpeakerTurn] {
         let themIndices = events.indices.filter { events[$0].speaker == "Them" }
         guard themIndices.count >= 2, !sysFull.isEmpty else { return events }
+        if let labeled = await diarizeThemML(events, themIndices: themIndices, sys: sysFull) {
+            return labeled
+        }
+        return diarizeThemDSP(events, themIndices: themIndices, sys: sysFull)
+    }
+
+    private func diarizeThemML(
+        _ events: [SpeakerTurn], themIndices: [Int], sys sysFull: [Float]
+    ) async -> [SpeakerTurn]? {
+        let sysBase = TimeInterval(sysStartOffset) / Self.sampleRate
+        let spans: [MeetingDiarizer.Span]
+        do {
+            spans = try await diarizer.diarize(samples: sysFull)
+        } catch {
+            log.error("ML diarization unavailable, falling back to DSP: \(error, privacy: .public)")
+            return nil
+        }
+        // Stable "Them N" numbering by order of first appearance.
+        var order: [String: Int] = [:]
+        for span in spans.sorted(by: { $0.start < $1.start }) where order[span.speaker] == nil {
+            order[span.speaker] = order.count + 1
+        }
+        guard order.count >= 2 else { return events } // one remote voice: keep "Them"
+        var out = events
+        for index in themIndices {
+            let start = events[index].start - sysBase
+            let end = events[index].end - sysBase
+            var overlap: [String: Double] = [:]
+            for span in spans {
+                let shared = min(span.end, end) - max(span.start, start)
+                if shared > 0 { overlap[span.speaker, default: 0] += shared }
+            }
+            if let best = overlap.max(by: { $0.value < $1.value })?.key, let n = order[best] {
+                out[index].speaker = "Them \(n)"
+            }
+        }
+        // Turns the diarizer had no opinion on ride with their nearest
+        // labeled neighbor, same policy as the DSP path.
+        for index in themIndices where out[index].speaker == "Them" {
+            if let nearest = themIndices
+                .filter({ out[$0].speaker != "Them" })
+                .min(by: { abs(events[$0].start - events[index].start) < abs(events[$1].start - events[index].start) }) {
+                out[index].speaker = out[nearest].speaker
+            }
+        }
+        log.info("ML diarization labeled \(order.count, privacy: .public) remote voices")
+        return out
+    }
+
+    /// The original fingerprint path: MFCC statistics on the clean system
+    /// channel, conservatively clustered.
+    private func diarizeThemDSP(
+        _ events: [SpeakerTurn], themIndices: [Int], sys sysFull: [Float]
+    ) -> [SpeakerTurn] {
+        let sr = Self.sampleRate
+        let sysBase = TimeInterval(sysStartOffset) / sr
 
         var printed: [(index: Int, fingerprint: VoiceFingerprint)] = []
         for index in themIndices {
