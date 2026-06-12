@@ -146,29 +146,31 @@ struct MainView: View {
                     } icon: {
                         // Settings-style chip: white glyph on the section hue.
                         Image(systemName: item.icon)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 21, height: 21)
+                            .frame(width: 23, height: 23)
                             .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                                     .fill(item.hue)
                             )
                     }
+                    .padding(.vertical, 2)
                     .tag(item)
                 }
                 .listStyle(.sidebar)
+                .environment(\.defaultMinListRowHeight, 36)
                 .scrollContentBackground(.hidden)
                 onDeviceBadge
             }
             .background(MurmurTheme.canvas)
-            .navigationSplitViewColumnWidth(min: 188, ideal: 204, max: 240)
+            .navigationSplitViewColumnWidth(min: 208, ideal: 248, max: 320)
         } detail: {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(MurmurBackground())
         }
         .tint(MurmurTheme.accent)
-        .frame(minWidth: 860, minHeight: 580)
+        .frame(minWidth: 920, minHeight: 600)
         .onChange(of: navigation.section) { _, newValue in
             if newValue == .history { history.reload() }
         }
@@ -176,20 +178,20 @@ struct MainView: View {
     }
 
     private var brandMark: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 10) {
             Image(systemName: "waveform")
-                .font(.system(size: 15, weight: .bold))
+                .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(.white)
-                .frame(width: 28, height: 28)
-                .background(MurmurTheme.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .frame(width: 31, height: 31)
+                .background(MurmurTheme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             Text("Murmur")
-                .font(.system(.title3, design: .rounded).weight(.bold))
+                .font(.system(size: 19, weight: .bold, design: .rounded))
             Spacer()
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         // Clears the (transparent) titlebar's traffic lights.
-        .padding(.top, 38)
-        .padding(.bottom, 10)
+        .padding(.top, 42)
+        .padding(.bottom, 14)
     }
 
     /// Sidebar footer: the promise that defines the product.
@@ -305,8 +307,8 @@ struct HistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(icon: "clock.arrow.circlepath", title: "History", subtitle: "Every dictation and copy, searchable.")
-                .padding(.horizontal, 24)
-                .padding(.top, 24)
+                .padding(.horizontal, MurmurLayout.pagePadding)
+                .padding(.top, MurmurLayout.pagePadding)
                 .padding(.bottom, 14)
             HStack {
                 Picker("", selection: $model.filter) {
@@ -320,7 +322,7 @@ struct HistoryView: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, MurmurLayout.pagePadding)
             .padding(.bottom, 12)
             Divider()
 
@@ -488,8 +490,7 @@ struct StatsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+        PageColumn {
                 PageHeader(icon: "chart.bar.fill", title: "Stats", subtitle: "Your dictation at a glance — all of it stays on this Mac.")
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 14)], spacing: 14) {
@@ -540,9 +541,6 @@ struct StatsView: View {
                         Spacer(minLength: 0)
                     }
                 }
-            }
-            .padding(24)
-            .frame(maxWidth: 880, alignment: .leading)
         }
         .navigationTitle("Stats")
         .onAppear(perform: compute)
@@ -678,7 +676,7 @@ struct DictionaryPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(icon: "character.book.closed", title: "Dictionary", subtitle: "Fix names, jargon, and casing on every transcript.")
-                .padding(24)
+                .padding(MurmurLayout.pagePadding)
             DictionaryEditorView(model: model)
         }
         .navigationTitle("Dictionary")
@@ -698,8 +696,8 @@ struct StylesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(icon: "sparkles", title: "Styles", subtitle: "How AI cleanup shapes your words.")
-                .padding(.horizontal, 24)
-                .padding(.top, 24)
+                .padding(.horizontal, MurmurLayout.pagePadding)
+                .padding(.top, MurmurLayout.pagePadding)
         Form {
             Section("Default style") {
                 Picker("Style for new apps:", selection: $defaultMode) {
@@ -852,8 +850,8 @@ struct SettingsPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(icon: "gearshape", title: "Settings", subtitle: "Microphone, models, hotkeys, and clipboard.")
-                .padding(.horizontal, 24)
-                .padding(.top, 24)
+                .padding(.horizontal, MurmurLayout.pagePadding)
+                .padding(.top, MurmurLayout.pagePadding)
             TabView {
                 GeneralSettingsView(models: models, llm: llm)
                     .tabItem { Label("General", systemImage: "gearshape") }

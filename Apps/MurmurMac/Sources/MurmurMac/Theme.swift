@@ -53,6 +53,36 @@ enum MurmurTheme {
     )
 }
 
+/// One spacing rhythm for the whole app — every page pads and gaps the
+/// same way, so nothing reads as a one-off.
+enum MurmurLayout {
+    /// Outer padding around page content.
+    static let pagePadding: CGFloat = 28
+    /// Reading-width cap for article-style pages (Stats, Privacy…).
+    static let contentWidth: CGFloat = 880
+    /// Vertical gap between page-level blocks.
+    static let blockSpacing: CGFloat = 18
+}
+
+/// Article-style page scaffold: a scrolling column capped at reading width
+/// and CENTERED when the window is wider — resizing adds margin on both
+/// sides instead of leaving a dead right gutter.
+struct PageColumn<Content: View>: View {
+    var width: CGFloat = MurmurLayout.contentWidth
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: MurmurLayout.blockSpacing) {
+                content
+            }
+            .frame(maxWidth: width, alignment: .leading)
+            .padding(MurmurLayout.pagePadding)
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+
 /// The window backdrop: warm paper with a faint dot grid — graph paper, not
 /// a void. The texture is what keeps dark mode from reading as drab; glows
 /// read as generated, paper reads as designed.

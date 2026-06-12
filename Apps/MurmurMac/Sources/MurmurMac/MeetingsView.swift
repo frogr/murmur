@@ -17,11 +17,11 @@ struct MeetingsView: View {
                 Spacer()
                 recordButton
             }
-            .padding(24)
+            .padding(MurmurLayout.pagePadding)
 
             if recorder.state != .idle {
                 LiveRecordingView(recorder: recorder)
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, MurmurLayout.pagePadding)
                     .padding(.bottom, 16)
             }
 
@@ -29,7 +29,7 @@ struct MeetingsView: View {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(.orange)
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, MurmurLayout.pagePadding)
                     .padding(.bottom, 12)
             }
 
@@ -37,7 +37,7 @@ struct MeetingsView: View {
                 Label(tip, systemImage: "wand.and.stars")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, MurmurLayout.pagePadding)
                     .padding(.bottom, 12)
             }
 
@@ -74,7 +74,9 @@ struct MeetingsView: View {
                         }
                 }
             }
-            .frame(minWidth: 240, idealWidth: 280, maxWidth: 360)
+            // The transcript is the point — keep the index lean so the
+            // detail pane wins the split at every window size.
+            .frame(minWidth: 225, idealWidth: 260, maxWidth: 320)
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
 
@@ -364,8 +366,9 @@ private struct MeetingDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: MurmurLayout.contentWidth, alignment: .leading)
+            .padding(MurmurLayout.pagePadding)
+            .frame(maxWidth: .infinity)
         }
         .onAppear { title = meeting.title }
         .onChange(of: meeting.id) { _, _ in title = meeting.title }

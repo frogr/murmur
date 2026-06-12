@@ -61,17 +61,13 @@ struct PrivacyView: View {
     ]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                PageHeader(icon: "lock.shield.fill", title: "Privacy", subtitle: "The receipts, not the promises.")
+        PageColumn {
+            PageHeader(icon: "lock.shield.fill", title: "Privacy", subtitle: "The receipts, not the promises.")
 
-                statement
-                guaranteesCard
-                exception
-                verify
-            }
-            .padding(24)
-            .frame(maxWidth: 820, alignment: .leading)
+            statement
+            guaranteesCard
+            exception
+            verify
         }
         .navigationTitle("Privacy")
         .onAppear { model.refresh() }
