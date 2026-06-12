@@ -295,7 +295,10 @@ final class MeetingRecorder: ObservableObject {
                 )
                 let regionStart = TimeInterval(region.lowerBound) / sr
                 for segment in segments {
-                    if TranscriptSanitizer.isLikelyHallucination(segment.text) { continue }
+                    // Collapse decoder repetition loops (speech over music
+                    // beds makes Whisper stutter whole phrases).
+                    let text = TranscriptSanitizer.collapseRepeatedPhrases(segment.text)
+                    if TranscriptSanitizer.isLikelyHallucination(text) { continue }
                     if let check = echoCheck, let delay = check.delay {
                         let lo = region.lowerBound + Int(segment.start * sr)
                         let hi = region.lowerBound + Int(segment.end * sr)
@@ -315,7 +318,7 @@ final class MeetingRecorder: ObservableObject {
                         speaker: speaker,
                         start: baseTime + regionStart + segment.start,
                         end: baseTime + regionStart + segment.end,
-                        text: segment.text
+                        text: text
                     ))
                 }
             } catch TranscriberError.audioTooShort {
@@ -415,6 +418,11 @@ final class MeetingRecorder: ObservableObject {
             if let result = await summarize(transcript: transcript, engine: engine) {
                 meeting.summary = result.summary
                 meeting.actionItems = result.actionItems
+                // The model names the meeting after its content ("Q3 launch
+                // planning"), beating any date-based default.
+                if let title = result.title, !title.isEmpty {
+                    meeting.title = title
+                }
             }
         }
 
@@ -506,7 +514,7 @@ final class MeetingRecorder: ObservableObject {
 
     private func summarize(
         transcript: String, engine: any LLMEngine
-    ) async -> (summary: String, actionItems: [String])? {
+    ) async -> (title: String?, summary: String, actionItems: [String])? {
         let blocks = Self.splitTranscript(transcript, wordBudget: Self.summaryWordBudget)
         if blocks.count <= 1 {
             return await summarizeFinal(transcript, engine: engine)
@@ -537,11 +545,13 @@ final class MeetingRecorder: ObservableObject {
 
     private func summarizeFinal(
         _ content: String, engine: any LLMEngine
-    ) async -> (summary: String, actionItems: [String])? {
+    ) async -> (title: String?, summary: String, actionItems: [String])? {
         let system = """
         You write meeting notes. The input lines carry [m:ss] timestamps; \
         "Me" is the user; "Them", "Them 1", "Them 2"… are the other \
-        participants. Reply with a \
+        participants. Reply with exactly "TITLE: " followed by 3–6 plain \
+        words naming what the meeting was about (no quotes, no period). \
+        Then, on a new line, a \
         concise summary (2–5 sentences) of what was discussed and decided, \
         citing the supporting moment inline like [12:34] after each claim. \
         Then, on a new line, write exactly "ACTION ITEMS:" followed by one \
@@ -577,11 +587,27 @@ final class MeetingRecorder: ObservableObject {
         return blocks
     }
 
-    /// Splits an LLM response into the summary text and the action-item list.
-    static func parseSummary(_ response: String) -> (summary: String, actionItems: [String]) {
+    /// Splits an LLM response into the auto-title (if the model provided
+    /// one), the summary text, and the action-item list.
+    static func parseSummary(
+        _ response: String
+    ) -> (title: String?, summary: String, actionItems: [String]) {
+        var response = response
+        var title: String?
+        // The title line leads the response; tolerate missing/malformed.
+        if let titleRange = response.range(of: #"^\s*TITLE:\s*"#, options: [.regularExpression, .caseInsensitive]) {
+            let rest = response[titleRange.upperBound...]
+            let line = rest.prefix(while: { !$0.isNewline })
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'.“”"))
+            if (1...8).contains(line.split(separator: " ").count) {
+                title = line
+            }
+            response = String(rest.drop(while: { !$0.isNewline }))
+        }
         let marker = "ACTION ITEMS:"
         guard let range = response.range(of: marker, options: .caseInsensitive) else {
-            return (response.trimmingCharacters(in: .whitespacesAndNewlines), [])
+            return (title, response.trimmingCharacters(in: .whitespacesAndNewlines), [])
         }
         let summary = String(response[..<range.lowerBound])
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -596,7 +622,7 @@ final class MeetingRecorder: ObservableObject {
                 return l.trimmingCharacters(in: .whitespaces)
             }
             .filter { !$0.isEmpty && $0.lowercased() != "none" }
-        return (summary, items)
+        return (title, summary, items)
     }
 
     /// "Thursday evening meeting" — the row already shows the exact date and

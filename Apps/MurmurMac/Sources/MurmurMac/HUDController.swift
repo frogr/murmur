@@ -457,6 +457,22 @@ struct NotchView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .background(activeSurface)
+        // The border carries the voice: a whisper of accent at rest,
+        // brightening with the level — the bubble visibly *hears*.
+        .overlay(
+            RoundedRectangle(cornerRadius: 27, style: .continuous)
+                .strokeBorder(
+                    MurmurTheme.accent.opacity(0.10 + 0.45 * Double(recentLevel)),
+                    lineWidth: 1.2
+                )
+                .animation(.easeOut(duration: 0.12), value: recentLevel)
+        )
+    }
+
+    /// The loudest of the last few level samples — smooth enough to drive
+    /// the listening border without flicker.
+    private var recentLevel: Float {
+        model.levels.suffix(5).max() ?? 0
     }
 
     private var transcribing: some View {
@@ -555,6 +571,11 @@ struct NotchView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .background(activeSurface)
+        // Settle in from the notch; leave quietly.
+        .transition(.asymmetric(
+            insertion: .offset(y: -10).combined(with: .opacity),
+            removal: .opacity
+        ))
         .offset(y: dragOffset)
         .gesture(
             DragGesture(minimumDistance: 12)
@@ -626,6 +647,10 @@ struct PreviewLine: View {
             .foregroundStyle(.primary)
             .lineLimit(1)
             .truncationMode(.head)
+            // New words flow in instead of snapping — the line reads as
+            // continuous speech, not a ticker being replaced.
+            .contentTransition(.interpolate)
+            .animation(.smooth(duration: 0.3), value: text)
             .frame(maxWidth: .infinity, alignment: .trailing)
             .mask(
                 LinearGradient(

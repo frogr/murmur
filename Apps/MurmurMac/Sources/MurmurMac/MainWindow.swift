@@ -148,6 +148,8 @@ struct MainView: View {
                         Image(systemName: item.icon)
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.white)
+                            // A tiny nod when its section is chosen.
+                            .symbolEffect(.bounce, value: navigation.section == item)
                             .frame(width: 23, height: 23)
                             .background(
                                 RoundedRectangle(cornerRadius: 6.5, style: .continuous)
@@ -483,6 +485,7 @@ private struct StatCard: View {
 struct StatsView: View {
     let store: ClipStore?
     @State private var stats = Stats()
+    @State private var equivalence = 0
 
     struct Stats {
         var dictations = 0
@@ -504,11 +507,19 @@ struct StatsView: View {
                 // Always exactly three columns — an adaptive grid wraps into
                 // a lopsided 2+1 at in-between widths.
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 14) {
-                    StatCard(
-                        label: "Total words dictated",
-                        value: stats.wordsDictated.formatted(),
-                        detail: essayLine
-                    )
+                    Button {
+                        withAnimation(.snappy(duration: 0.3)) {
+                            equivalence = (equivalence + 1) % 4
+                        }
+                    } label: {
+                        StatCard(
+                            label: "Total words dictated",
+                            value: stats.wordsDictated.formatted(),
+                            detail: equivalenceLine
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Click for another comparison")
                     StatCard(
                         label: "Dictations",
                         value: "\(stats.dictations)",
@@ -524,10 +535,25 @@ struct StatsView: View {
                 MurmurCard {
                     HStack(alignment: .top, spacing: 20) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(stats.streak)")
-                                .font(.system(size: 46, weight: .bold, design: .rounded))
-                                .foregroundStyle(MurmurTheme.accent)
-                                .contentTransition(.numericText())
+                            HStack(spacing: 5) {
+                                Text("\(stats.streak)")
+                                    .font(.system(size: 46, weight: .bold, design: .rounded))
+                                    .foregroundStyle(
+                                        // A week-long streak earns fire.
+                                        stats.streak >= 7
+                                            ? AnyShapeStyle(LinearGradient(
+                                                colors: [.orange, .red],
+                                                startPoint: .top, endPoint: .bottom
+                                            ))
+                                            : AnyShapeStyle(MurmurTheme.accent)
+                                    )
+                                    .contentTransition(.numericText())
+                                if stats.streak >= 7 {
+                                    Image(systemName: "flame.fill")
+                                        .font(.system(size: 17))
+                                        .foregroundStyle(.orange)
+                                }
+                            }
                             StatLabel(text: stats.streak == 1 ? "Day streak" : "Day streak")
                             Text("Longest · \(stats.longestStreak) \(stats.longestStreak == 1 ? "day" : "days")")
                                 .font(.caption)
@@ -559,13 +585,25 @@ struct StatsView: View {
         }
     }
 
-    /// The fun, human equivalence — a college essay is ~650 words.
-    private var essayLine: String {
-        let essays = stats.wordsDictated / 650
-        switch essays {
-        case 0: return "Your words add up here."
-        case 1: return "You've spoken a college essay!"
-        default: return "You've spoken \(essays) college essays!"
+    /// The fun, human equivalence under the word count — click to cycle.
+    private var equivalenceLine: String {
+        let words = stats.wordsDictated
+        guard words > 0 else { return "Your words add up here." }
+        switch equivalence {
+        case 0:
+            let essays = words / 650
+            if essays == 0 { return "Part-way into a college essay!" }
+            return essays == 1
+                ? "You've spoken a college essay!"
+                : "You've spoken \(essays) college essays!"
+        case 1:
+            return "≈ \(max(1, words / 47)) tweets' worth of words"
+        case 2:
+            return "≈ \(max(1, words / 300)) pages of a novel"
+        default:
+            // Speaking ~150 wpm vs typing ~40 wpm.
+            let saved = max(1, Int(Double(words) / 40 - Double(words) / 150))
+            return "≈ \(saved) min saved vs typing"
         }
     }
 
@@ -623,6 +661,8 @@ struct StatsView: View {
 /// render empty so the last column doesn't lie.
 private struct ActivityHeatmap: View {
     let perDay: [Date: Int]
+    /// One-time entrance: the field sweeps in left-to-right.
+    @State private var appeared = false
     private static let weeks = 26
     private static let cell: CGFloat = 13
     private static let gap: CGFloat = 3.5
@@ -662,12 +702,20 @@ private struct ActivityHeatmap: View {
                                     }
                                     .frame(width: Self.cell, height: Self.cell)
                                     .help(dayHelp(day, count: perDay[day] ?? 0))
+                                    .scaleEffect(appeared ? 1 : 0.3)
+                                    .opacity(appeared ? 1 : 0)
+                                    .animation(
+                                        .spring(response: 0.3, dampingFraction: 0.7)
+                                            .delay(Double(week) * 0.014),
+                                        value: appeared
+                                    )
                             }
                         }
                     }
                 }
             }
         }
+        .onAppear { appeared = true }
     }
 
     static func color(for count: Int) -> Color {

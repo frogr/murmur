@@ -71,4 +71,40 @@ public enum TranscriptSanitizer {
         )
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// Collapses immediate repetitions of multi-word phrases — the signature
+    /// of a decoder repetition loop on hard audio (speech over music beds):
+    /// "the future looks like the future looks like the future looks like
+    /// collection" → "the future looks like collection". Only *consecutive*
+    /// repeats of 2+ word phrases are collapsed, so genuine refrains used
+    /// apart from each other are never touched. Longest phrases collapse
+    /// first so a looped sentence doesn't get nibbled into a wrong shorter
+    /// collapse.
+    public static func collapseRepeatedPhrases(
+        _ text: String, maxPhraseWords: Int = 8
+    ) -> String {
+        var words = text.split(separator: " ").map(String.init)
+        guard words.count >= 4 else { return text }
+        func norm(_ w: String) -> String {
+            w.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        var changed = true
+        while changed {
+            changed = false
+            for n in stride(from: min(maxPhraseWords, words.count / 2), through: 2, by: -1) {
+                var i = 0
+                while i + 2 * n <= words.count {
+                    let a = words[i..<(i + n)].map(norm)
+                    let b = words[(i + n)..<(i + 2 * n)].map(norm)
+                    if a == b, !a.joined().isEmpty {
+                        words.removeSubrange((i + n)..<(i + 2 * n))
+                        changed = true
+                    } else {
+                        i += 1
+                    }
+                }
+            }
+        }
+        return words.joined(separator: " ")
+    }
 }

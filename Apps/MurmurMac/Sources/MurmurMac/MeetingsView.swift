@@ -206,20 +206,24 @@ private struct LiveRecordingView: View {
     }
 }
 
+/// Stable tint per speaker, shared by the transcript chips and the
+/// talk-time bars in the meeting list.
+func speakerTint(_ speaker: String) -> Color {
+    switch speaker {
+    case "Me": MurmurTheme.accent
+    case "Them", "Them 1": .blue
+    case "Them 2": .orange
+    case "Them 3": .purple
+    default: .teal
+    }
+}
+
 /// One speaker turn: timestamp, a speaker chip, and what they said. Each
 /// diarized remote voice gets its own stable tint.
 private struct TurnLine: View {
     let turn: SpeakerTurn
 
-    private var chipTint: Color {
-        switch turn.speaker {
-        case "Me": MurmurTheme.accent
-        case "Them", "Them 1": .blue
-        case "Them 2": .orange
-        case "Them 3": .purple
-        default: .teal
-        }
-    }
+    private var chipTint: Color { speakerTint(turn.speaker) }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
@@ -262,7 +266,7 @@ private struct MeetingRow: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(MurmurTheme.accent.opacity(0.10))
             )
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(meeting.title)
                     .font(.callout.weight(.semibold))
                     .lineLimit(1)
@@ -275,14 +279,55 @@ private struct MeetingRow: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                if shares.count >= 2 {
+                    TalkTimeBar(shares: shares)
+                        .padding(.top, 1)
+                }
             }
         }
         .padding(.vertical, 4)
     }
 
+    /// Word share per speaker, in first-appearance order — the meeting's
+    /// fingerprint at a glance.
+    private var shares: [(speaker: String, fraction: Double)] {
+        guard let turns = meeting.turns, !turns.isEmpty else { return [] }
+        var counts: [String: Int] = [:]
+        var order: [String] = []
+        for turn in turns {
+            let words = turn.text.split(whereSeparator: { $0.isWhitespace }).count
+            if counts[turn.speaker] == nil { order.append(turn.speaker) }
+            counts[turn.speaker, default: 0] += words
+        }
+        let total = counts.values.reduce(0, +)
+        guard total > 0 else { return [] }
+        return order.map { ($0, Double(counts[$0] ?? 0) / Double(total)) }
+    }
+
     private func durationString(_ t: TimeInterval) -> String {
         let s = Int(t)
         return s >= 60 ? "\(s / 60)m \(s % 60)s" : "\(s)s"
+    }
+}
+
+/// A thin who-talked-how-much bar: one tinted segment per speaker.
+private struct TalkTimeBar: View {
+    let shares: [(speaker: String, fraction: Double)]
+
+    var body: some View {
+        GeometryReader { geo in
+            HStack(spacing: 1.5) {
+                ForEach(shares, id: \.speaker) { share in
+                    Capsule()
+                        .fill(speakerTint(share.speaker).opacity(0.75))
+                        .frame(width: max(3, (geo.size.width - CGFloat(shares.count - 1) * 1.5) * share.fraction))
+                }
+            }
+        }
+        .frame(height: 3.5)
+        .help(shares.map {
+            "\($0.speaker) \(Int(($0.fraction * 100).rounded()))%"
+        }.joined(separator: " · "))
     }
 }
 
