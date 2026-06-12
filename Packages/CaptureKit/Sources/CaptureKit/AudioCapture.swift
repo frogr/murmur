@@ -33,6 +33,18 @@ public final class AudioCapture: @unchecked Sendable {
     /// Preferred input device, applied on the next `start()`.
     public var preferredDeviceID: AudioDeviceID?
 
+    /// Opt-in for the next `start()`: macOS voice processing (the system
+    /// echo canceller FaceTime and Chrome use) on the input node — the OS
+    /// subtracts whatever the Mac is playing from the mic before we ever
+    /// see it. Meetings opt in; dictation stays raw, because VP engages a
+    /// comms mode that ducks other system audio and trades mic fidelity
+    /// for echo safety (see DECISIONS). Ignored when the default output is
+    /// headphones — no speakers, no echo, nothing to cancel.
+    public var voiceProcessing = false
+    /// Whether the OS echo canceller is actually engaged for this capture
+    /// (the request can be declined by hardware or skipped on headphones).
+    public private(set) var voiceProcessingActive = false
+
     public func start() throws {
         guard !isRunning else { return }
         queue.sync { samples.removeAll() }
@@ -41,11 +53,43 @@ public final class AudioCapture: @unchecked Sendable {
             try? setInputDevice(deviceID)
         }
 
-        // Raw mic capture only. We deliberately do NOT use AVAudioEngine voice
-        // processing (VPIO): on macOS it engages a comms audio mode that ducks
-        // all other system audio (music, video, calls) and is fragile to start
-        // on some hardware. Unacceptable for a tool used over media. Speaker
-        // bleed is left as an acoustic concern (use headphones). See DECISIONS.
+        voiceProcessingActive = false
+        if voiceProcessing && OutputRoute.defaultOutputIsLikelySpeakers() {
+            do {
+                try engine.inputNode.setVoiceProcessingEnabled(true)
+                if #available(macOS 14.0, *) {
+                    engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
+                        AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+                            enableAdvancedDucking: false, duckingLevel: .min
+                        )
+                }
+                voiceProcessingActive = true
+            } catch {
+                log.error("voice processing unavailable: \(error, privacy: .public)")
+            }
+        } else if engine.inputNode.isVoiceProcessingEnabled {
+            // A previous voice-processed capture left the node switched on.
+            try? engine.inputNode.setVoiceProcessingEnabled(false)
+        }
+
+        do {
+            try startEngine()
+        } catch where voiceProcessingActive {
+            // VP is fragile on some hardware and can fail only at engine
+            // start — fall back to the raw mic (NLMS handles echo).
+            log.error("engine start failed with voice processing; retrying raw")
+            try? engine.inputNode.setVoiceProcessingEnabled(false)
+            voiceProcessingActive = false
+            try startEngine()
+        }
+        isRunning = true
+    }
+
+    /// Formats, tap, and engine start — separated so a failed
+    /// voice-processing start can retry raw. Enabling VP can change the
+    /// input format (channel count included), so everything is derived
+    /// fresh from the node here.
+    private func startEngine() throws {
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
@@ -71,8 +115,7 @@ public final class AudioCapture: @unchecked Sendable {
             input.removeTap(onBus: 0)
             throw error
         }
-        isRunning = true
-        log.info("capture started (\(inputFormat.sampleRate, privacy: .public) Hz -> 16 kHz)")
+        log.info("capture started (\(inputFormat.sampleRate, privacy: .public) Hz -> 16 kHz, OS AEC: \(self.voiceProcessingActive, privacy: .public))")
     }
 
     @discardableResult

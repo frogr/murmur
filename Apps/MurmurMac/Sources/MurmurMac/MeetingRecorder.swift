@@ -114,6 +114,11 @@ final class MeetingRecorder: ObservableObject {
         capture.levelHandler = { [weak self] level in
             Task { @MainActor in self?.level = max(self?.level ?? 0, level) }
         }
+        // Meetings ask for the OS echo canceller (FaceTime-grade, tuned per
+        // hardware): the speakers' audio never reaches the mic buffer, which
+        // beats cancelling it after the fact. The NLMS canceller stays as
+        // the fallback when VP is declined or the user is on headphones.
+        capture.voiceProcessing = true
         do {
             try capture.start()
         } catch {
@@ -231,7 +236,9 @@ final class MeetingRecorder: ObservableObject {
 
         let preEC = chunk
         var reference: [Float] = []
-        if systemActive, let stream = echoStream {
+        // With the OS canceller live the chunk is already echo-free; the
+        // NLMS pass and waveform arbitration would only add artifacts.
+        if systemActive, !capture.voiceProcessingActive, let stream = echoStream {
             reference = biasedReference(
                 from: systemCapture.snapshotSamples(), micStart: chunkStart, count: chunk.count
             )
@@ -368,7 +375,10 @@ final class MeetingRecorder: ObservableObject {
 
         processingStep = "Transcribing your mic…"
         if micFull.count > Int(sr / 2) {
-            let (cleaned, delay) = await echoCancelFull(mic: micFull, sys: sysFull)
+            // OS-cancelled audio is already clean; NLMS would re-filter it.
+            let (cleaned, delay) = capture.voiceProcessingActive
+                ? (micFull, nil)
+                : await echoCancelFull(mic: micFull, sys: sysFull)
             if VoiceActivityGate.containsVoice(cleaned, sampleRate: sr) {
                 let gated = VoiceActivityGate.gate(cleaned, sampleRate: sr)
                 let reference = sysFull.isEmpty

@@ -2,6 +2,20 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-11 — Meetings use the OS echo canceller; dictation stays raw
+
+Research (docs/MEETING-QUALITY-PLAN.md) showed production meeting apps
+don't hand-roll AEC: they use macOS voice processing (the FaceTime/Chrome
+path, hardware-tuned by Apple) or WebRTC AEC3. Murmur's meeting capture
+now enables `setVoiceProcessingEnabled(true)` so the speakers' audio never
+reaches the mic buffer — attacking Me/Them misattribution at the root —
+with ducking minimized on macOS 14+. Safeguards: skipped when the default
+output is headphones (no echo to cancel; checked via Core Audio transport
++ data source), engine start retries raw if VP fails on the hardware, and
+the NLMS canceller + waveform arbitration remain as the fallback path
+whenever VP isn't active. Dictation still captures raw: VP's comms mode
+ducks other system audio, unacceptable while dictating over media.
+
 ## 2026-06-11 — Echo prefix trimming at the text layer
 
 When the user starts talking the instant the call audio ends, the echo tail
