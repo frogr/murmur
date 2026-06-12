@@ -54,6 +54,10 @@ final class MeetingRecorder: ObservableObject {
     private let engineProvider: () async -> (any LLMEngine)?
     private let store: MeetingStore
     private let log = Log.logger(category: "Meetings")
+    /// The user's personal dictionary fixes names/jargon in meetings too —
+    /// loaded fresh per recording so edits apply immediately.
+    private let dictionaryStore = PersonalDictionaryStore()
+    private var dictionary: DictionaryRefiner?
 
     /// How often to run a live transcription pass.
     private static let liveChunkSeconds: Double = 10
@@ -115,6 +119,7 @@ final class MeetingRecorder: ObservableObject {
         captureNote = nil
         processingStep = nil
         systemActive = false
+        dictionary = DictionaryRefiner(entries: dictionaryStore.load())
         echoStream = EchoCancellerStream(parameters: Self.makeEchoParameters())
         capture.levelHandler = { [weak self] level in
             Task { @MainActor in self?.level = max(self?.level ?? 0, level) }
@@ -308,8 +313,11 @@ final class MeetingRecorder: ObservableObject {
                 let regionStart = TimeInterval(region.lowerBound) / sr
                 for segment in segments {
                     // Collapse decoder repetition loops (speech over music
-                    // beds makes Whisper stutter whole phrases).
-                    let text = TranscriptSanitizer.collapseRepeatedPhrases(segment.text)
+                    // beds makes Whisper stutter whole phrases), then apply
+                    // the user's dictionary — names and jargon matter in
+                    // meeting notes as much as in dictation.
+                    var text = TranscriptSanitizer.collapseRepeatedPhrases(segment.text)
+                    text = dictionary?.refineSync(text) ?? text
                     if TranscriptSanitizer.isLikelyHallucination(text) { continue }
                     if let check = echoCheck, let delay = check.delay {
                         let lo = region.lowerBound + Int(segment.start * sr)
