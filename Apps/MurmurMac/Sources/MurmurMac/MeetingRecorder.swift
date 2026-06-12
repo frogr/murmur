@@ -229,7 +229,9 @@ final class MeetingRecorder: ObservableObject {
         await consumeMic()
         await consumeSystem()
         liveTurns = SpeakerTurn.interleave(
-            SpeakerTurn.trimEchoPrefixes(SpeakerTurn.dropEchoDuplicates(events))
+            SpeakerTurn.trimEchoSuffixes(
+                SpeakerTurn.trimEchoPrefixes(SpeakerTurn.dropEchoDuplicates(events))
+            )
         )
     }
 
@@ -427,6 +429,7 @@ final class MeetingRecorder: ObservableObject {
 
         var cleaned = SpeakerTurn.dropEchoDuplicates(finalEvents)
         cleaned = SpeakerTurn.trimEchoPrefixes(cleaned)
+        cleaned = SpeakerTurn.trimEchoSuffixes(cleaned)
         processingStep = "Separating speakers…"
         cleaned = await diarizeThem(cleaned, sys: sysFull)
         let turns = SpeakerTurn.interleave(cleaned)

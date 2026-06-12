@@ -126,6 +126,49 @@ public struct SpeakerTurn: Sendable, Equatable, Codable {
         return out
     }
 
+    /// Trims the other speaker's words off the END of mic turns — the
+    /// mirror of `trimEchoPrefixes`. When the user stops talking and the
+    /// call answers immediately, the echo of the reply lands in the same
+    /// mic voiced region before it closes, so the turn ends with words that
+    /// belong to "Them" (and the matching "Them" turn then reads as a
+    /// duplicate). Strip the longest run of trailing mic words that appears
+    /// contiguously near the START of a reference turn beginning around the
+    /// mic turn's end. `minRun` is 3 here (vs 2 for prefixes): people do
+    /// genuinely echo a couple of words back ("sounds good"), but three+
+    /// consecutive shared words at exactly the handoff moment is echo.
+    public static func trimEchoSuffixes(
+        _ events: [SpeakerTurn],
+        micSpeaker: String = "Me", referenceSpeaker: String = "Them",
+        window: TimeInterval = 6, minRun: Int = 3
+    ) -> [SpeakerTurn] {
+        let references = events.filter { $0.speaker.hasPrefix(referenceSpeaker) }
+        guard !references.isEmpty else { return events }
+        var out: [SpeakerTurn] = []
+        for event in events {
+            guard event.speaker == micSpeaker else { out.append(event); continue }
+            var refWords: [String] = []
+            for ref in references
+            where ref.start < event.end + window && ref.end > event.end - window {
+                refWords += tokens(of: ref.text).map(\.normalized).prefix(60)
+            }
+            guard !refWords.isEmpty else { out.append(event); continue }
+            let micTokens = tokens(of: event.text)
+            // A suffix run is a prefix run of the reversed sequences.
+            let run = longestPrefixRun(
+                Array(micTokens.map(\.normalized).reversed()), in: Array(refWords.reversed())
+            )
+            guard run >= minRun else { out.append(event); continue }
+            guard micTokens.count - run > 2 else { continue }
+            var trimmed = event
+            trimmed.text = micTokens[..<(micTokens.count - run)]
+                .map { String($0.original) }.joined(separator: " ")
+            let fraction = Double(run) / Double(micTokens.count)
+            trimmed.end = event.end - (event.end - event.start) * fraction
+            out.append(trimmed)
+        }
+        return out
+    }
+
     /// Longest k such that `prefix[0..<k]` appears as a contiguous run
     /// somewhere in `words`.
     private static func longestPrefixRun(_ prefix: [String], in words: [String]) -> Int {

@@ -169,4 +169,46 @@ struct SpeakerTurnTests {
         ]
         #expect(SpeakerTurn.trimEchoPrefixes(events) == events)
     }
+
+    // MARK: - Echo suffix trimming (real lines from a user-reported
+    // transcript: the call's reply bled into the END of the user's turn)
+
+    @Test func trimsEchoTailFromEndOfMicTurn() {
+        let events = [
+            turn("Me", 1, 12, "Hey, so this is another meeting recording. Um this should like actually record my voice now. Right, can everybody just like chill out a little bit please?"),
+            turn("Them", 12, 16, "Right, can everybody just like chill out a little bit, please?"),
+        ]
+        let cleaned = SpeakerTurn.trimEchoSuffixes(events)
+        let me = cleaned.first { $0.speaker == "Me" }
+        #expect(me?.text == "Hey, so this is another meeting recording. Um this should like actually record my voice now.")
+        #expect((me?.end ?? 0) < 12)
+    }
+
+    @Test func keepsGenuineTwoWordEchoBack() {
+        // People really do repeat a couple of words back; 2 shared trailing
+        // words must survive (minRun is 3 for suffixes).
+        let events = [
+            turn("Me", 1, 5, "I think that plan sounds good"),
+            turn("Them", 5, 8, "sounds good, let's lock it in"),
+        ]
+        let cleaned = SpeakerTurn.trimEchoSuffixes(events)
+        #expect(cleaned.contains { $0.text == "I think that plan sounds good" })
+    }
+
+    @Test func suffixTrimIgnoresFarApartMatches() {
+        let events = [
+            turn("Me", 1, 5, "we should chill out a little bit"),
+            turn("Them", 60, 64, "chill out a little bit, everyone"),
+        ]
+        #expect(SpeakerTurn.trimEchoSuffixes(events) == events)
+    }
+
+    @Test func dropsMicTurnThatIsAllEchoTail() {
+        let events = [
+            turn("Me", 10, 13, "can everybody just chill out please"),
+            turn("Them", 12, 16, "can everybody just chill out please, thank you"),
+        ]
+        let cleaned = SpeakerTurn.trimEchoSuffixes(events)
+        #expect(!cleaned.contains { $0.speaker == "Me" })
+    }
 }
