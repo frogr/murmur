@@ -42,7 +42,10 @@ struct MeetingsView: View {
             }
         }
         .navigationTitle("Meetings")
-        .onAppear { store.load() }
+        .onAppear {
+            store.load()
+            if selection == nil { selection = store.meetings.first?.id }
+        }
         .onReceive(recorder.$state.dropFirst()) { state in
             if state == .idle, let latest = store.meetings.first { selection = latest.id }
         }
@@ -222,21 +225,38 @@ private struct MeetingRow: View {
     let meeting: Meeting
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(meeting.title)
-                .font(.callout.weight(.semibold))
-                .lineLimit(1)
-            HStack(spacing: 6) {
-                Text(meeting.startedAt, format: .dateTime.month().day().hour().minute())
-                Text("·")
-                Text(durationString(meeting.duration))
-                Text("·")
-                Text("\(meeting.wordCount) words")
+        HStack(spacing: 10) {
+            // Calendar tile: the list scans by date, so make the date visual.
+            VStack(spacing: -1) {
+                Text(meeting.startedAt, format: .dateTime.day())
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundStyle(MurmurTheme.accent)
+                Text(meeting.startedAt.formatted(.dateTime.month(.abbreviated)).uppercased())
+                    .font(.system(size: 8, weight: .bold))
+                    .kerning(0.8)
+                    .foregroundStyle(.secondary)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .frame(width: 38, height: 38)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(MurmurTheme.accent.opacity(0.10))
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(meeting.title)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(meeting.startedAt, format: .dateTime.hour().minute())
+                    Text("·")
+                    Text(durationString(meeting.duration))
+                    Text("·")
+                    Text("\(meeting.wordCount) words")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 4)
     }
 
     private func durationString(_ t: TimeInterval) -> String {
@@ -273,6 +293,11 @@ private struct MeetingDetailView: View {
                     }
                     .help("Delete meeting")
                 }
+
+                Text(meeting.startedAt, format: .dateTime.weekday(.wide).month().day().hour().minute())
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, -8)
 
                 if let summary = meeting.summary, !summary.isEmpty {
                     MurmurCard {

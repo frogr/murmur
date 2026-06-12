@@ -91,6 +91,20 @@ enum MainSection: String, CaseIterable, Identifiable {
         case .settings: "gearshape"
         }
     }
+
+    /// Each section's own hue for its sidebar chip — muted, warm-leaning
+    /// tones so the rail reads colorful without turning into candy.
+    var hue: Color {
+        switch self {
+        case .history: Color(red: 0.36, green: 0.52, blue: 0.78)
+        case .meetings: Color(red: 0.18, green: 0.58, blue: 0.47)
+        case .stats: Color(red: 0.85, green: 0.55, blue: 0.25)
+        case .dictionary: Color(red: 0.58, green: 0.45, blue: 0.78)
+        case .styles: Color(red: 0.80, green: 0.42, blue: 0.55)
+        case .privacy: Color(red: 0.30, green: 0.62, blue: 0.66)
+        case .settings: Color(red: 0.52, green: 0.52, blue: 0.50)
+        }
+    }
 }
 
 struct MainView: View {
@@ -127,8 +141,20 @@ struct MainView: View {
             VStack(spacing: 0) {
                 brandMark
                 List(MainSection.allCases, selection: $navigation.section) { item in
-                    Label(item.rawValue, systemImage: item.icon)
-                        .tag(item)
+                    Label {
+                        Text(item.rawValue)
+                    } icon: {
+                        // Settings-style chip: white glyph on the section hue.
+                        Image(systemName: item.icon)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 21, height: 21)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(item.hue)
+                            )
+                    }
+                    .tag(item)
                 }
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
@@ -606,7 +632,9 @@ private struct ActivityHeatmap: View {
 
     static func color(for count: Int) -> Color {
         switch count {
-        case 0: .primary.opacity(0.06)
+        // Empty days are faintly green, not gray — the field reads as ground
+        // waiting to fill in, which keeps a sparse heatmap from looking dead.
+        case 0: MurmurTheme.accentSoft.opacity(0.12)
         case 1: MurmurTheme.accentSoft.opacity(0.45)
         case 2...3: MurmurTheme.accentSoft
         default: MurmurTheme.accent

@@ -109,4 +109,64 @@ struct SpeakerTurnTests {
         let cleaned = SpeakerTurn.dropEchoDuplicates(events)
         #expect(cleaned.count == 2)
     }
+
+    // MARK: - Echo prefix trimming (real lines from a user-reported transcript:
+    // the ad's tail bled into the front of the user's next turn)
+
+    @Test func trimsEchoTailOffMixedMicTurn() {
+        let events = [
+            turn("Them", 10, 26, "not rushed not disposable not ordinary rather intentional luxurious timeless"),
+            turn("Me", 26, 32, "luxurious timeless okay so that was the ad that we were seeing about"),
+        ]
+        let cleaned = SpeakerTurn.trimEchoPrefixes(events)
+        let me = cleaned.first { $0.speaker == "Me" }
+        #expect(me?.text == "okay so that was the ad that we were seeing about")
+        #expect((me?.start ?? 0) > 26)
+    }
+
+    @Test func dropsMicTurnThatIsAllEchoDebris() {
+        // Verbatim echo head plus a couple of misheard words: nothing real left.
+        let events = [
+            turn("Them", 10, 26, "rather intentional luxurious timeless"),
+            turn("Me", 26, 29, "luxurious timeless how much"),
+        ]
+        let cleaned = SpeakerTurn.trimEchoPrefixes(events)
+        #expect(!cleaned.contains { $0.speaker == "Me" })
+    }
+
+    @Test func keepsGenuineReplySharingOneWord() {
+        let events = [
+            turn("Them", 10, 14, "the design is timeless and intentional"),
+            turn("Me", 14, 18, "timeless is exactly the word I would use for it too"),
+        ]
+        let cleaned = SpeakerTurn.trimEchoPrefixes(events)
+        #expect(cleaned.contains { $0.text.hasPrefix("timeless is exactly") })
+    }
+
+    @Test func ignoresMatchingWordsFarApartInTime() {
+        let events = [
+            turn("Them", 10, 13, "luxurious timeless collection"),
+            turn("Me", 70, 75, "luxurious timeless is how I would describe the launch plan"),
+        ]
+        let cleaned = SpeakerTurn.trimEchoPrefixes(events)
+        #expect(cleaned.contains { $0.text.hasPrefix("luxurious timeless is how") })
+    }
+
+    @Test func trimMatchesAcrossPunctuationAndCase() {
+        let events = [
+            turn("Them", 10, 20, "The future looks like: Collection, not rushed."),
+            turn("Me", 20, 26, "collection not rushed and that is my honest reaction to the whole video"),
+        ]
+        let cleaned = SpeakerTurn.trimEchoPrefixes(events)
+        let me = cleaned.first { $0.speaker == "Me" }
+        #expect(me?.text == "and that is my honest reaction to the whole video")
+    }
+
+    @Test func trimLeavesMicOnlyMeetingsUntouched() {
+        let events = [
+            turn("Me", 0, 4, "Just me talking."),
+            turn("Me", 5, 9, "Still just me."),
+        ]
+        #expect(SpeakerTurn.trimEchoPrefixes(events) == events)
+    }
 }

@@ -86,6 +86,69 @@ public struct SpeakerTurn: Sendable, Equatable, Codable {
         }
     }
 
+    /// Trims the other speaker's words off the FRONT of mic turns. When the
+    /// user starts talking right as the call audio ends, the echo tail and
+    /// the genuine speech land in one voiced region: the turn is mostly real
+    /// (so `dropEchoDuplicates` keeps it, correctly) and the region's overall
+    /// echo correlation is diluted below the drop threshold — yet its first
+    /// words belong to "Them". Those words are verbatim in the reference
+    /// channel, so strip the longest run of leading mic words that appears
+    /// contiguously in a time-adjacent reference turn. A turn whose remainder
+    /// after trimming is negligible was all echo and is dropped.
+    public static func trimEchoPrefixes(
+        _ events: [SpeakerTurn],
+        micSpeaker: String = "Me", referenceSpeaker: String = "Them",
+        window: TimeInterval = 6, minRun: Int = 2
+    ) -> [SpeakerTurn] {
+        let references = events.filter { $0.speaker.hasPrefix(referenceSpeaker) }
+        guard !references.isEmpty else { return events }
+        var out: [SpeakerTurn] = []
+        for event in events {
+            guard event.speaker == micSpeaker else { out.append(event); continue }
+            var refWords: [String] = []
+            for ref in references
+            where ref.start < event.start + window && ref.end > event.start - window {
+                refWords += tokens(of: ref.text).map(\.normalized).suffix(60)
+            }
+            guard !refWords.isEmpty else { out.append(event); continue }
+            let micTokens = tokens(of: event.text)
+            let run = longestPrefixRun(micTokens.map(\.normalized), in: refWords)
+            guard run >= minRun else { out.append(event); continue }
+            // ≤2 words riding on a confirmed-echo head are echo debris the
+            // ASR misheard (so they don't match the reference text verbatim).
+            guard micTokens.count - run > 2 else { continue }
+            var trimmed = event
+            trimmed.text = micTokens[run...].map { String($0.original) }.joined(separator: " ")
+            let fraction = Double(run) / Double(micTokens.count)
+            trimmed.start = event.start + (event.end - event.start) * fraction
+            out.append(trimmed)
+        }
+        return out
+    }
+
+    /// Longest k such that `prefix[0..<k]` appears as a contiguous run
+    /// somewhere in `words`.
+    private static func longestPrefixRun(_ prefix: [String], in words: [String]) -> Int {
+        guard let first = prefix.first else { return 0 }
+        var best = 0
+        for start in words.indices where words[start] == first {
+            var k = 0
+            while k < prefix.count, start + k < words.count, words[start + k] == prefix[k] {
+                k += 1
+            }
+            best = max(best, k)
+        }
+        return best
+    }
+
+    /// Whitespace tokens paired with a case/punctuation-insensitive form, so
+    /// matching is forgiving but the kept text preserves the original.
+    private static func tokens(of text: String) -> [(original: Substring, normalized: String)] {
+        text.split(whereSeparator: { $0.isWhitespace }).map { token in
+            (token, token.lowercased().filter { $0.isLetter || $0.isNumber })
+        }
+    }
+
     private static func bigrams(of text: String) -> [String] {
         let words = text.lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)

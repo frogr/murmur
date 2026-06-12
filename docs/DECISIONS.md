@@ -2,6 +2,25 @@
 
 Deviations from the PRD, with rationale. Newest first.
 
+## 2026-06-11 — Echo prefix trimming at the text layer
+
+When the user starts talking the instant the call audio ends, the echo tail
+and the genuine speech land in one voiced region. Every audio-level defense
+correctly passes that region (it IS mostly real speech): whole-region echo
+correlation is diluted below the drop threshold, and `dropEchoDuplicates`'
+bigram containment keeps the turn because most of it is original. The
+result was transcripts like "Me: luxurious timeless okay so that was the
+ad…" — the first words belong to "Them".
+
+The fix exploits that the leaked words are *verbatim* in the reference
+channel transcript: `SpeakerTurn.trimEchoPrefixes` strips the longest run
+of leading mic words that appears contiguously in a time-adjacent (±6 s)
+"Them" turn, requiring ≥2 consecutive matching words so genuine one-word
+acknowledgements survive. A turn whose remainder is ≤2 words was all echo
+(the leftover is ASR-misheard echo debris that didn't match verbatim) and
+is dropped. Runs in both the live pass and the final pass, before
+diarization.
+
 ## 2026-06-11 — Remote-speaker diarization via DSP fingerprints, not a model
 
 Splitting "Them" into individual remote voices uses MFCC-statistics

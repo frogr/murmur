@@ -211,7 +211,9 @@ final class MeetingRecorder: ObservableObject {
         defer { transcribing = false }
         await consumeMic()
         await consumeSystem()
-        liveTurns = SpeakerTurn.interleave(SpeakerTurn.dropEchoDuplicates(events))
+        liveTurns = SpeakerTurn.interleave(
+            SpeakerTurn.trimEchoPrefixes(SpeakerTurn.dropEchoDuplicates(events))
+        )
     }
 
     /// Transcribes new mic audio as "Me" for the live view. The chunk is cut
@@ -377,6 +379,7 @@ final class MeetingRecorder: ObservableObject {
         if finalEvents.isEmpty { finalEvents = events }
 
         var cleaned = SpeakerTurn.dropEchoDuplicates(finalEvents)
+        cleaned = SpeakerTurn.trimEchoPrefixes(cleaned)
         cleaned = diarizeThem(cleaned, sys: sysFull)
         let turns = SpeakerTurn.interleave(cleaned)
         liveTurns = turns
@@ -581,9 +584,18 @@ final class MeetingRecorder: ObservableObject {
         return (summary, items)
     }
 
+    /// "Thursday evening meeting" — the row already shows the exact date and
+    /// time, so the title can read like a person named it.
     private static func defaultTitle(for date: Date) -> String {
+        let hour = Calendar.current.component(.hour, from: date)
+        let daypart = switch hour {
+        case ..<5: "late-night"
+        case ..<12: "morning"
+        case ..<17: "afternoon"
+        default: "evening"
+        }
         let formatter = DateFormatter()
-        formatter.dateFormat = "EEE MMM d · h:mm a"
-        return "Meeting · \(formatter.string(from: date))"
+        formatter.dateFormat = "EEEE"
+        return "\(formatter.string(from: date)) \(daypart) meeting"
     }
 }

@@ -28,20 +28,22 @@ enum MurmurTheme {
     static let accent2 = Color(red: 0.07, green: 0.68, blue: 0.55)
     static let accent3 = Color(red: 0.55, green: 0.85, blue: 0.30)
 
-    /// Warm paper window canvas (Wispr-style), not system gray.
+    /// Warm paper window canvas (Wispr-style), not system gray. Dark mode is
+    /// deliberately NOT near-black: a warm olive-brown ink that keeps the
+    /// paper feel after sunset.
     static let canvas = Color(
         light: NSColor(red: 0.969, green: 0.957, blue: 0.929, alpha: 1),
-        dark: NSColor(red: 0.106, green: 0.104, blue: 0.094, alpha: 1)
+        dark: NSColor(red: 0.133, green: 0.130, blue: 0.110, alpha: 1)
     )
     /// Card surface sitting on the canvas.
     static let surface = Color(
         light: NSColor(red: 0.992, green: 0.988, blue: 0.973, alpha: 1),
-        dark: NSColor(red: 0.150, green: 0.148, blue: 0.136, alpha: 1)
+        dark: NSColor(red: 0.184, green: 0.180, blue: 0.155, alpha: 1)
     )
     /// Hairline for card borders and dividers.
     static let hairline = Color(
         light: NSColor(white: 0.0, alpha: 0.09),
-        dark: NSColor(white: 1.0, alpha: 0.09)
+        dark: NSColor(white: 1.0, alpha: 0.10)
     )
 
     static let brandGradient = LinearGradient(
@@ -51,11 +53,40 @@ enum MurmurTheme {
     )
 }
 
-/// The window backdrop: flat warm paper. The warmth IS the character —
-/// layered glows read as generated, paper reads as designed.
+/// The window backdrop: warm paper with a faint dot grid — graph paper, not
+/// a void. The texture is what keeps dark mode from reading as drab; glows
+/// read as generated, paper reads as designed.
 struct MurmurBackground: View {
     var body: some View {
-        MurmurTheme.canvas.ignoresSafeArea()
+        ZStack {
+            MurmurTheme.canvas
+            DotGrid()
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// The graph-paper texture: a sparse grid of 2pt dots at ~4% opacity. Drawn
+/// once per resize; never intercepts clicks.
+struct DotGrid: View {
+    var spacing: CGFloat = 26
+
+    var body: some View {
+        Canvas { context, size in
+            var y = spacing / 2
+            while y < size.height {
+                var x = spacing / 2
+                while x < size.width {
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: x, y: y, width: 2.5, height: 2.5)),
+                        with: .color(.primary.opacity(0.07))
+                    )
+                    x += spacing
+                }
+                y += spacing
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -101,7 +132,8 @@ struct PageHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title)
+            // The brand signature: every page title ends in an accent period.
+            (Text(title) + Text(".").foregroundStyle(MurmurTheme.accent))
                 .font(.system(size: 26, weight: .bold, design: .rounded))
             if let subtitle {
                 Text(subtitle)
