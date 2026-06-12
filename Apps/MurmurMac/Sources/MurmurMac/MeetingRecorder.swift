@@ -124,11 +124,13 @@ final class MeetingRecorder: ObservableObject {
         capture.levelHandler = { [weak self] level in
             Task { @MainActor in self?.level = max(self?.level ?? 0, level) }
         }
-        // Meetings ask for the OS echo canceller (FaceTime-grade, tuned per
-        // hardware): the speakers' audio never reaches the mic buffer, which
-        // beats cancelling it after the fact. The NLMS canceller stays as
-        // the fallback when VP is declined or the user is on headphones.
-        capture.voiceProcessing = true
+        // NOT using the OS echo canceller (voice processing): in a real
+        // meeting test it engaged cleanly but delivered a silent mic — zero
+        // "Me" turns — and left the input device unusable for dictation
+        // afterward. The NLMS canceller + waveform arbitration remain the
+        // echo defense. The VP plumbing stays in AudioCapture behind this
+        // flag for a future re-test.
+        capture.voiceProcessing = false
         do {
             try capture.start()
         } catch {

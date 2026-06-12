@@ -20,6 +20,18 @@ the final pass, both behind graceful fallbacks:
   Offline-only by design — streaming diarization is 2-4x worse everywhere,
   and the final pass already rebuilds the transcript.
 
+## 2026-06-11 — OS echo canceller REVERTED after real-meeting test
+
+The voice-processing path below shipped and was reverted the same day: on
+the primary test machine it engaged without error but delivered a silent
+mic (a meeting recorded zero "Me" turns while system audio was fine) and
+left the input device in a state that broke subsequent dictation captures
+process-wide. This is the documented VPIO fragility failing closed. The
+plumbing remains in AudioCapture behind `voiceProcessing` (default off,
+now also cleaned up in `stop()`); meetings are back on the NLMS canceller
++ waveform arbitration, which the bench validates. Re-test VP only with a
+known-good repro on the target hardware first.
+
 ## 2026-06-11 — Meetings use the OS echo canceller; dictation stays raw
 
 Research (docs/MEETING-QUALITY-PLAN.md) showed production meeting apps

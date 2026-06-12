@@ -123,6 +123,13 @@ public final class AudioCapture: @unchecked Sendable {
         guard isRunning else { return Recording(samples: [], sampleRate: Self.targetSampleRate) }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        // Never leave the node (and the HAL's voice-processing aggregate
+        // device) in comms mode between captures — a lingering VP state can
+        // break other captures' mic input process-wide.
+        if engine.inputNode.isVoiceProcessingEnabled {
+            try? engine.inputNode.setVoiceProcessingEnabled(false)
+            voiceProcessingActive = false
+        }
         converter = nil
         isRunning = false
         let recording = queue.sync {
