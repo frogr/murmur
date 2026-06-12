@@ -221,7 +221,7 @@ final class HUDController {
         panel.ignoresMouseEvents = false
         recordingStart = Date()
         startElapsedTimer()
-        layout()
+        layoutAfterPhaseChange()
         panel.orderFrontRegardless()
     }
 
@@ -238,7 +238,7 @@ final class HUDController {
     func showTranscribing() {
         stopElapsedTimer()
         model.phase = .transcribing
-        layout()
+        layoutAfterPhaseChange()
     }
 
     /// Transcribed and inserted: show the text with Copy / Insert. Stays up
@@ -257,7 +257,7 @@ final class HUDController {
         model.onDismiss = { [weak self] in self?.hide() }
         model.phase = .result
         panel.ignoresMouseEvents = false
-        layout()
+        layoutAfterPhaseChange()
         panel.orderFrontRegardless()
         scheduleAutoHide(after: .seconds(8))
     }
@@ -268,7 +268,9 @@ final class HUDController {
         model.aiText = text
         model.onUseAI = onUseAI
         panel.ignoresMouseEvents = false
-        layout()
+        // Content (not phase) changed, but the same stale-fittingSize rule
+        // applies: the AI text can be taller than the transcript.
+        layoutAfterPhaseChange()
         panel.orderFrontRegardless()
         scheduleAutoHide(after: .seconds(10))
     }
@@ -323,9 +325,21 @@ final class HUDController {
 
     // MARK: - Layout
 
+    /// Layout after a phase change: once now, and again on the next runloop
+    /// tick. The hosting view's fittingSize still reflects the PREVIOUS
+    /// phase's content until SwiftUI re-renders, so the first pass sizes the
+    /// panel wrong (e.g. the listening bubble opened at idle-pill height,
+    /// clipping the preview line until text arrived) and the second pass —
+    /// after the render — corrects it before the eye can notice.
+    private func layoutAfterPhaseChange() {
+        layout()
+        DispatchQueue.main.async { [weak self] in self?.layout() }
+    }
+
     /// Sizes the panel to its SwiftUI content and re-centers it at the top.
     private func layout() {
         guard let host = panel.contentView else { return }
+        host.layoutSubtreeIfNeeded()
         let fitting = host.fittingSize
         let width: CGFloat
         switch model.phase {
