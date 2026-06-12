@@ -182,16 +182,18 @@ struct MainView: View {
             Image(systemName: "waveform")
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(.white)
-                .frame(width: 31, height: 31)
-                .background(MurmurTheme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .frame(width: 33, height: 33)
+                .background(MurmurTheme.accent, in: RoundedRectangle(cornerRadius: 9.5, style: .continuous))
             Text("Murmur")
-                .font(.system(size: 19, weight: .bold, design: .rounded))
+                .font(.system(size: 20, weight: .bold, design: .rounded))
             Spacer()
         }
-        .padding(.horizontal, 16)
+        // 14, not 16: lines the mark up pixel-exact with the sidebar chips
+        // (the list rows carry ~2pt of their own inset).
+        .padding(.horizontal, 14)
         // Clears the (transparent) titlebar's traffic lights.
         .padding(.top, 42)
-        .padding(.bottom, 14)
+        .padding(.bottom, 16)
     }
 
     /// Sidebar footer: the promise that defines the product.
@@ -212,7 +214,10 @@ struct MainView: View {
         .overlay(
             Capsule().strokeBorder(MurmurTheme.accent.opacity(0.25), lineWidth: 0.75)
         )
-        .padding(.bottom, 14)
+        // Leading-aligned on the same rail as the chips above it.
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 14)
+        .padding(.bottom, 16)
     }
 
     @ViewBuilder
@@ -306,7 +311,7 @@ struct HistoryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(icon: "clock.arrow.circlepath", title: "History", subtitle: "Every dictation and copy, searchable.")
+            PageHeader(icon: "clock.arrow.circlepath", title: "History", subtitle: "Every dictation and copy, searchable.", tint: MainSection.history.hue)
                 .padding(.horizontal, MurmurLayout.pagePadding)
                 .padding(.top, MurmurLayout.pagePadding)
                 .padding(.bottom, 14)
@@ -352,6 +357,9 @@ struct HistoryView: View {
                 .scrollContentBackground(.hidden)
             }
         }
+        // Same centered reading column as every other page.
+        .frame(maxWidth: MurmurLayout.contentWidth + 2 * MurmurLayout.pagePadding)
+        .frame(maxWidth: .infinity)
         .navigationTitle("History")
     }
 
@@ -432,7 +440,7 @@ private struct HistoryRow: View {
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
         .onHover { hovering = $0 }
         .animation(.easeInOut(duration: 0.12), value: hovering)
         .animation(.easeInOut(duration: 0.12), value: justCopied)
@@ -453,19 +461,19 @@ private struct StatCard: View {
 
     var body: some View {
         MurmurCard {
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(value)
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .font(.system(size: 40, weight: .bold, design: .rounded))
                     .contentTransition(.numericText())
                 StatLabel(text: label)
                 if let detail {
-                    Divider().padding(.vertical, 2)
+                    Divider().padding(.vertical, 3)
                     Text(detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
         }
     }
 }
@@ -491,9 +499,11 @@ struct StatsView: View {
 
     var body: some View {
         PageColumn {
-                PageHeader(icon: "chart.bar.fill", title: "Stats", subtitle: "Your dictation at a glance — all of it stays on this Mac.")
+                PageHeader(icon: "chart.bar.fill", title: "Stats", subtitle: "Your dictation at a glance — all of it stays on this Mac.", tint: MainSection.stats.hue)
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 14)], spacing: 14) {
+                // Always exactly three columns — an adaptive grid wraps into
+                // a lopsided 2+1 at in-between widths.
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 14) {
                     StatCard(
                         label: "Total words dictated",
                         value: stats.wordsDictated.formatted(),
@@ -603,7 +613,8 @@ struct StatsView: View {
             }
         }
         s.longestStreak = longest
-        stats = s
+        // numericText transitions make the numerals roll to their values.
+        withAnimation(.snappy(duration: 0.5)) { stats = s }
     }
 }
 
@@ -641,6 +652,14 @@ private struct ActivityHeatmap: View {
                                 let day = calendar.date(byAdding: .day, value: -daysAgo, to: today)!
                                 RoundedRectangle(cornerRadius: 3)
                                     .fill(Self.color(for: perDay[day] ?? 0))
+                                    .overlay {
+                                        // Today gets a quiet ring — the grid
+                                        // has a "you are here".
+                                        if daysAgo == 0 {
+                                            RoundedRectangle(cornerRadius: 3)
+                                                .strokeBorder(MurmurTheme.accent, lineWidth: 1.5)
+                                        }
+                                    }
                                     .frame(width: Self.cell, height: Self.cell)
                                     .help(dayHelp(day, count: perDay[day] ?? 0))
                             }
@@ -675,10 +694,12 @@ struct DictionaryPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageHeader(icon: "character.book.closed", title: "Dictionary", subtitle: "Fix names, jargon, and casing on every transcript.")
+            PageHeader(icon: "character.book.closed", title: "Dictionary", subtitle: "Fix names, jargon, and casing on every transcript.", tint: MainSection.dictionary.hue)
                 .padding(MurmurLayout.pagePadding)
             DictionaryEditorView(model: model)
         }
+        .frame(maxWidth: MurmurLayout.contentWidth + 2 * MurmurLayout.pagePadding)
+        .frame(maxWidth: .infinity)
         .navigationTitle("Dictionary")
     }
 }
@@ -695,7 +716,7 @@ struct StylesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageHeader(icon: "sparkles", title: "Styles", subtitle: "How AI cleanup shapes your words.")
+            PageHeader(icon: "sparkles", title: "Styles", subtitle: "How AI cleanup shapes your words.", tint: MainSection.styles.hue)
                 .padding(.horizontal, MurmurLayout.pagePadding)
                 .padding(.top, MurmurLayout.pagePadding)
         Form {
@@ -748,6 +769,8 @@ struct StylesView: View {
         .scrollContentBackground(.hidden)
         .id(refreshToken)
         }
+        .frame(maxWidth: MurmurLayout.formWidth)
+        .frame(maxWidth: .infinity)
         .navigationTitle("Styles")
         .onAppear(perform: load)
     }
@@ -849,7 +872,7 @@ struct SettingsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageHeader(icon: "gearshape", title: "Settings", subtitle: "Microphone, models, hotkeys, and clipboard.")
+            PageHeader(icon: "gearshape", title: "Settings", subtitle: "Microphone, models, hotkeys, and clipboard.", tint: MainSection.settings.hue)
                 .padding(.horizontal, MurmurLayout.pagePadding)
                 .padding(.top, MurmurLayout.pagePadding)
             TabView {
@@ -860,6 +883,8 @@ struct SettingsPage: View {
             }
             .padding(.top, 8)
         }
+        .frame(maxWidth: MurmurLayout.formWidth)
+        .frame(maxWidth: .infinity)
         .navigationTitle("Settings")
         .onAppear { models.refresh() }
     }

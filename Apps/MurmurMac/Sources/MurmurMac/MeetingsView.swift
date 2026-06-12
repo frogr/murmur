@@ -13,7 +13,7 @@ struct MeetingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                PageHeader(icon: "person.wave.2.fill", title: "Meetings", subtitle: "Speaker-labeled transcripts and cited notes, all on-device.")
+                PageHeader(icon: "person.wave.2.fill", title: "Meetings", subtitle: "Speaker-labeled transcripts and cited notes, all on-device.", tint: MainSection.meetings.hue)
                 Spacer()
                 recordButton
             }
@@ -106,6 +106,7 @@ struct MeetingsView: View {
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: recorder.isRecording ? "stop.fill" : "record.circle")
+                    .symbolEffect(.pulse, isActive: recorder.isRecording)
                 Text(recorder.isRecording ? "Stop" : (recorder.state == .processing ? "Processing…" : "Record"))
                     .fontWeight(.semibold)
             }

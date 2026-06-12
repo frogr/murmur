@@ -62,7 +62,7 @@ struct PrivacyView: View {
 
     var body: some View {
         PageColumn {
-            PageHeader(icon: "lock.shield.fill", title: "Privacy", subtitle: "The receipts, not the promises.")
+            PageHeader(icon: "lock.shield.fill", title: "Privacy", subtitle: "The receipts, not the promises.", tint: MainSection.privacy.hue)
 
             statement
             guaranteesCard

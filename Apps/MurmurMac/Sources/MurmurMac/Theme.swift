@@ -57,11 +57,14 @@ enum MurmurTheme {
 /// same way, so nothing reads as a one-off.
 enum MurmurLayout {
     /// Outer padding around page content.
-    static let pagePadding: CGFloat = 28
+    static let pagePadding: CGFloat = 32
     /// Reading-width cap for article-style pages (Stats, Privacy…).
     static let contentWidth: CGFloat = 880
+    /// Cap for grouped-Form pages — grouped forms self-limit to ~660pt, so
+    /// the page caps tighter to keep the header on the boxes' edge.
+    static let formWidth: CGFloat = 724
     /// Vertical gap between page-level blocks.
-    static let blockSpacing: CGFloat = 18
+    static let blockSpacing: CGFloat = 20
 }
 
 /// Article-style page scaffold: a scrolling column capped at reading width
@@ -124,18 +127,18 @@ struct DotGrid: View {
 
 /// Flat card: surface fill + hairline, generous radius, no shadow.
 struct MurmurCard<Content: View>: View {
-    var padding: CGFloat = 18
+    var padding: CGFloat = 20
     @ViewBuilder var content: Content
 
     var body: some View {
         content
             .padding(padding)
             .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(MurmurTheme.surface)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(MurmurTheme.hairline, lineWidth: 1)
             )
     }
@@ -159,18 +162,21 @@ struct PageHeader: View {
     let icon: String
     let title: String
     var subtitle: String?
+    /// The signature period's color — pass the section's sidebar hue so the
+    /// rail and the page visibly belong to each other.
+    var tint: Color = MurmurTheme.accent
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            // The brand signature: every page title ends in an accent period.
-            (Text(title) + Text(".").foregroundStyle(MurmurTheme.accent))
-                .font(.system(size: 26, weight: .bold, design: .rounded))
+        VStack(alignment: .leading, spacing: 3) {
+            (Text(title) + Text(".").foregroundStyle(tint))
+                .font(.system(size: 31, weight: .bold, design: .rounded))
             if let subtitle {
                 Text(subtitle)
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
+        .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
