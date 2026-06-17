@@ -23,6 +23,13 @@ struct VoiceActivityGateTests {
         return (0..<count).map { _ in g.next() * 0.012 } // RMS ≈ 0.007
     }
 
+    /// A near-field voice from a quiet/distant mic: speech below the gate's
+    /// absolute floor, with silent pauses between phrases. Loud relative to
+    /// the silence, so it clears the dynamic-range guard.
+    static func quietVoice(_ count: Int) -> [Float] {
+        (0..<count).map { i in 0.004 * sinf(2 * .pi * 200 * Float(i) / Float(sr)) }
+    }
+
     static func energy(_ x: ArraySlice<Float>) -> Float { x.reduce(0) { $0 + $1 * $1 } }
 
     @Test func gatesQuietBackgroundButKeepsVoice() {
@@ -45,6 +52,19 @@ struct VoiceActivityGateTests {
         let samples = Self.quietNoise(Int(1.0 * Self.sr))
         let out = VoiceActivityGate.gate(samples, sampleRate: Self.sr)
         #expect(out == samples)
+    }
+
+    @Test func keepsQuietVoiceBelowAbsoluteFloor() {
+        // Regression: a quiet/distant mic whose speech sits under the absolute
+        // floor, with pauses, used to be gated to total silence — the
+        // transcriber then hallucinated over the whole take. The gate must
+        // leave it (largely) intact rather than zero everything.
+        let v = Int(0.6 * Self.sr), gap = Int(0.4 * Self.sr)
+        let samples = Self.quietVoice(v)
+            + [Float](repeating: 0, count: gap)
+            + Self.quietVoice(v)
+        let out = VoiceActivityGate.gate(samples, sampleRate: Self.sr)
+        #expect(Self.energy(out[0..<v]) > 0.9 * Self.energy(samples[0..<v]))
     }
 
     @Test func containsVoiceTrueForLoudSpeech() {

@@ -69,6 +69,21 @@ public enum VoiceActivityGate {
             for k in lo...hi { voiced[k] = true }
         }
 
+        // Safety net: the gate strips quiet bleed while keeping a loud near-
+        // field voice. If applying it would instead remove most of the signal's
+        // energy, the "loud voice" premise was wrong — a quiet or distant mic
+        // whose speech sits below `absoluteFloorRMS`, so every frame reads as
+        // background. Gating that whole take to silence is exactly what makes
+        // the transcriber hallucinate over a minute of real speech, so leave
+        // the audio untouched instead.
+        var voicedEnergy: Float = 0, totalEnergy: Float = 0
+        for f in 0..<frameCount {
+            let e = rms[f] * rms[f]
+            totalEnergy += e
+            if voiced[f] { voicedEnergy += e }
+        }
+        guard totalEnergy == 0 || voicedEnergy >= totalEnergy * 0.5 else { return samples }
+
         var out = samples
         for f in 0..<frameCount where !voiced[f] {
             let start = f * frameLen
